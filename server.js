@@ -149,10 +149,7 @@ export function createServer({
     });
     memberOnly('lobby:ready', (room, player, { ready }) => room.setReady(player, ready));
     memberOnly('lobby:start', (room, player) => room.start(player));
-    memberOnly('lobby:addBot', (room, player) => {
-      if (!devMode) throw new Error('Practice opponents are available in development mode.');
-      room.addBot(player);
-    });
+    memberOnly('lobby:addBot', (room, player) => room.addBot(player));
     memberOnly('match:answer', (room, player, { answer, round }) => room.submitAnswer(player, answer, round));
     memberOnly('match:action', (room, player, { kind, targetId, round }) => {
       room.submitAction(player, { kind, targetId }, round);

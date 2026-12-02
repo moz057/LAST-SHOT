@@ -84,7 +84,6 @@ test('real Socket.IO clients can create/join a private room with a six-player li
   assert.equal(lobby.selfId, created.playerId);
   assert.equal(lobby.canStart, false);
   assert.equal(lobby.phaseStartedAt, null);
-  assert.equal((await host.send('lobby:addBot')).ok, false);
   assert.equal((await host.send('lobby:ready', { ready: true })).ok, true);
   assert.equal((await host.send('lobby:start')).ok, false);
   const guests = await Promise.all(Array.from({ length: 6 }, () => connect()));
@@ -92,8 +91,10 @@ test('real Socket.IO clients can create/join a private room with a six-player li
   assert.equal((await guests[0].send('room:join', { code: created.code, ...profile('ada west') })).ok, false);
   for (const [index, guest] of guests.slice(0, 5).entries()) {
     assert.equal((await guest.send('room:join', { code: created.code.toLowerCase(), ...profile(`Rider ${index}`) })).ok, true);
+    if (index === 0) assert.match((await guest.send('lobby:addBot')).error, /Only the host/);
   }
   assert.equal((await guests[5].send('room:join', { code: created.code, ...profile('Too late') })).ok, false);
+  assert.match((await host.send('lobby:addBot')).error, /already has six players/);
   assert.equal((await guests[0].send('lobby:start')).ok, false);
   const full = await host.wait(state => state.players.length === 6 && state.canStart);
   assert.equal(new Set(full.players.map(player => player.seat)).size, 6);
@@ -392,10 +393,10 @@ test('Blind Draw shows answers but hides Power Points until resolution, and No M
   assert.ok(recap.resolution.players.every(player => player.kind === 'drink'));
 });
 
-test('development practice bots fill seats and make real server-controlled decisions', async context => {
-  const { connect } = await serve(context, { devMode: true, random: () => 0.1 });
+test('practice bots fill seats and make real server-controlled decisions on the standard server', async context => {
+  const { connect } = await serve(context, { random: () => 0.1 });
   const host = await connect();
-  assert.equal(host.config.devMode, true);
+  assert.equal(host.config.devMode, false);
   await host.send('room:create', profile('Ada'));
   assert.equal((await host.send('lobby:addBot')).ok, true);
   const lobby = await host.wait(state => state.players.some(player => player.bot));

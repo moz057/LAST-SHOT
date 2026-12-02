@@ -24,14 +24,9 @@ Open `http://localhost:3000`. Pick a cowboy, choose **Play**, enter a username, 
 
 ### Practice with bots
 
-```sh
-npm install
-npm run dev
-```
+Create a room and select **Add Practice Bot** in the lobby to fill an open seat. The host can add more bots up to the six-player room limit, including in rooms with friends. Ready up and start when you have at least two cowboys. Bots answer and choose moves using the same rules as human players.
 
-Create a room, use **Add Practice Bot** to fill one or more seats, ready up, and start. Bots enter answers from the bank and choose actions within the same server rules as human players. This lobby control is available in development mode.
-
-The server binds to `0.0.0.0:3000` by default. Set `HOST` or `PORT` to change those values. Set `SPECIAL_ROUNDS=0` to disable all special events. Use `npm run dev` or set `DEV_MODE=1` to enable bots. The following PowerShell example starts practice mode on port 3001 with standard rounds.
+The server binds to `0.0.0.0:3000` by default. Set `HOST` or `PORT` to change those values. Set `SPECIAL_ROUNDS=0` to disable special events. The following PowerShell example starts the game on port 3001 with standard rounds.
 
 ```powershell
 $env:PORT = '3001'

@@ -52,7 +52,6 @@ const socket = globalThis.io();
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const busy = new Set();
-let devMode = false;
 let state = null;
 let visibleScreen;
 let toastTimer;
@@ -214,10 +213,6 @@ function showAnswerError(message) {
 }
 
 function bindSocket() {
-  socket.on('config', (config) => {
-    devMode = Boolean(config.devMode);
-    render();
-  });
   socket.on('connect', async () => {
     render();
     const saved = readStorage('sessionStorage', SESSION_KEY);
@@ -337,10 +332,10 @@ function renderLobby() {
   start.hidden = !host;
   start.disabled = !socket.connected || !state.canStart || busy.has('start');
   const bot = $('#bot-button');
-  bot.hidden = !host || !devMode;
+  bot.hidden = !host;
   bot.disabled = !socket.connected || roster.length >= 6 || busy.has('bot');
   const hint = host
-    ? present < 2 ? 'Invite another cowboy to start.' : self?.ready ? 'Your room is ready to start.' : 'Ready up to start the game.'
+    ? present < 2 ? 'Invite a friend or add a practice bot.' : self?.ready ? 'Your room is ready to start.' : 'Ready up to start the game.'
     : 'The host starts the game.';
   setText($('#lobby-status'), hint);
 }
