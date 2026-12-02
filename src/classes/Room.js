@@ -1,0 +1,213 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Game } from './Game.js';
+import { Player } from './Player.js';
+import { QuestionManager } from './QuestionManager.js';
+
+export const AVATARS = Object.freeze(['bandit', 'sheriff', 'outlaw', 'gunslinger', 'gambler', 'undertaker']);
+const BOT_NAMES = ['Dusty', 'Sage', 'Cinder', 'Clover', 'Talon', 'Dusk'];
+const SEATS = Array.from({ length: 6 }, (_, index) => index);
+
+export class Room {
+  #entries = new Map();
+  #hostId = null;
+  #game = null;
+  #questions;
+  #gameOptions;
+  #disconnectGraceMs;
+  #onChange;
+  #rematchVotes = new Set();
+
+  constructor(code, { questions, gameOptions, disconnectGraceMs = 30_000, onChange }) {
+    this.code = code;
+    this.#questions = questions;
+    this.#gameOptions = gameOptions;
+    this.#disconnectGraceMs = disconnectGraceMs;
+    this.#onChange = onChange;
+  }
+
+  get phase() { return this.#game?.phase ?? 'lobby'; }
+  get empty() { return ![...this.#entries.values()].some(entry => !entry.player.bot); }
+
+  #available() {
+    return [...this.#entries.values()].map(entry => entry.player).filter(player => player.connected)
+      .sort((a, b) => a.seat - b.seat);
+  }
+
+  #updateHost() {
+    if (this.#entries.get(this.#hostId)?.player.connected) return;
+    this.#hostId = this.#available().find(player => !player.bot)?.id ?? null;
+  }
+
+  #notify() { this.#onChange(this); }
+
+  addPlayer({ name, avatar }, socketId) {
+    if (this.phase !== 'lobby') throw new Error('That room is already playing.');
+    const roster = [...this.#entries.values()].map(entry => entry.player);
+    const seat = SEATS.find(index => !roster.some(player => player.seat === index));
+    if (seat === undefined) throw new Error('This room already has six players.');
+    if (roster.some(player => player.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('That name is already in use in this room.');
+    }
+    const bot = socketId === null;
+    const player = new Player({ id: randomUUID(), name, avatar, seat, bot });
+    const token = bot ? null : randomBytes(24).toString('base64url');
+    this.#entries.set(player.id, { player, token, socketId });
+    this.#updateHost();
+    return { player, token };
+  }
+
+  addBot(actor) {
+    if (actor.id !== this.#hostId) throw new Error('Only the host can add practice opponents.');
+    const used = new Set([...this.#entries.values()].map(entry => entry.player.name.toLowerCase()));
+    const base = BOT_NAMES.find(name => !used.has(`bot ${name.toLowerCase()}`));
+    const avatars = new Set(this.#available().map(player => player.avatar));
+    this.addPlayer({ name: `Bot ${base ?? 'Ranger'}`, avatar: AVATARS.find(avatar => !avatars.has(avatar)) ?? AVATARS[0] }, null);
+    this.#notify();
+  }
+
+  resume(token, socketId) {
+    const entry = [...this.#entries.values()].find(candidate => candidate.token && candidate.token === token);
+    if (!entry) throw new Error('This seat has expired. Join or create a room again.');
+    const previous = entry.socketId;
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = null;
+    entry.socketId = socketId;
+    entry.player.setConnected(true);
+    this.#updateHost();
+    return { player: entry.player, token, previous };
+  }
+
+  getConnections() {
+    return [...this.#entries.values()].filter(entry => entry.socketId)
+      .map(({ player, socketId }) => ({ playerId: player.id, socketId }));
+  }
+
+  playerForSocket(playerId, socketId) {
+    const entry = this.#entries.get(playerId);
+    return entry?.socketId === socketId ? entry.player : null;
+  }
+
+  disconnect(player, socketId) {
+    const entry = this.#entries.get(player.id);
+    if (entry?.socketId !== socketId) return;
+    player.setConnected(false);
+    entry.socketId = null;
+    this.#rematchVotes.delete(player.id);
+    this.#updateHost();
+    entry.graceTimer = setTimeout(() => this.removePlayer(player), this.#disconnectGraceMs);
+    entry.graceTimer.unref();
+    if (!this.#tryRematch()) this.#notify();
+  }
+
+  removePlayer(player) {
+    const entry = this.#entries.get(player.id);
+    if (!entry) return;
+    clearTimeout(entry.graceTimer);
+    this.#entries.delete(player.id);
+    player.setConnected(false);
+    this.#rematchVotes.delete(player.id);
+    this.#updateHost();
+    this.#game?.withdraw(player);
+    if (!this.#tryRematch()) this.#notify();
+  }
+
+  setReady(player, ready) {
+    if (this.phase !== 'lobby') throw new Error('The match has already started.');
+    if (typeof ready !== 'boolean') throw new Error('Choose ready or not ready.');
+    player.setReady(ready);
+    this.#notify();
+  }
+
+  #canStart() {
+    return this.phase === 'lobby' && this.#entries.get(this.#hostId)?.player.ready === true
+      && this.#available().length >= 2;
+  }
+
+  start(player) {
+    if (this.phase !== 'lobby') throw new Error('The match has already started.');
+    if (player.id !== this.#hostId) throw new Error('Only the host can start the match.');
+    if (!this.#canStart()) throw new Error('Ready up and invite at least one more cowboy.');
+    this.#startMatch();
+  }
+
+  #startMatch() {
+    // New matches fill from currently present players. Expired or offline seats no longer reserve a slot.
+    this.#pruneOffline();
+    this.#game?.dispose();
+    this.#rematchVotes.clear();
+    this.#game = new Game(this.#available(), new QuestionManager(this.#questions, this.#gameOptions.random), {
+      ...this.#gameOptions, onChange: () => this.#notify(),
+    });
+    this.#game.startRound();
+  }
+
+  #pruneOffline() {
+    for (const [id, { player, graceTimer }] of this.#entries) {
+      if (player.connected) continue;
+      clearTimeout(graceTimer);
+      this.#entries.delete(id);
+    }
+  }
+
+  submitAnswer(player, answer, round) {
+    if (!this.#game) throw new Error('The match has not started.');
+    this.#game.submitAnswer(player, answer, round);
+  }
+
+  submitAction(player, decision, round) {
+    if (!this.#game) throw new Error('The match has not started.');
+    this.#game.submitAction(player, decision, round);
+  }
+
+  #canRematch() {
+    const available = this.#available();
+    return this.phase === 'ended' && available.length >= 2 && available.some(player => !player.bot);
+  }
+
+  #tryRematch() {
+    if (!this.#canRematch() || !this.#available().every(player => player.bot || this.#rematchVotes.has(player.id))) {
+      return false;
+    }
+    this.#startMatch();
+    return true;
+  }
+
+  voteRematch(player) {
+    if (!this.#canRematch()) throw new Error('At least two cowboys are needed for a rematch.');
+    this.#rematchVotes.add(player.id);
+    if (!this.#tryRematch()) this.#notify();
+  }
+
+  returnToLobby() {
+    if (this.phase !== 'ended') throw new Error('The match is still in progress.');
+    this.#game.dispose();
+    this.#game = null;
+    this.#rematchVotes.clear();
+    this.#pruneOffline();
+    for (const player of this.#available()) {
+      player.resetMatch();
+      player.setReady(false);
+    }
+    this.#notify();
+  }
+
+  snapshot() {
+    return {
+      ...(this.#game?.snapshot() ?? {
+        phase: 'lobby', round: 0, phaseStartedAt: null, endsAt: null, question: null, event: null, availableActions: [],
+        answerReveal: null, moveReveal: null, resolution: null, winnerId: null, rankings: [],
+        players: [...this.#entries.values()].map(({ player }) => ({
+          ...player.toPublic(), answered: false, decided: false,
+        })).sort((a, b) => a.seat - b.seat),
+      }),
+      code: this.code, hostId: this.#hostId, canStart: this.#canStart(),
+      canRematch: this.#canRematch(), rematchVotes: [...this.#rematchVotes], serverNow: Date.now(),
+    };
+  }
+
+  dispose() {
+    this.#game?.dispose();
+    for (const entry of this.#entries.values()) clearTimeout(entry.graceTimer);
+    this.#entries.clear();
+  }
+}

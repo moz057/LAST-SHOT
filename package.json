@@ -1,0 +1,21 @@
+{
+  "name": "last-shot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A multiplayer pixel-art Western party game",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js --dev",
+    "assets": "node scripts/generate-assets.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "avatars": [
+    "bandit",
+    "sheriff",
+    "outlaw",
+    "gunslinger",
+    "gambler",
+    "undertaker"
+  ],
+  "clips": {
+    "idle": {
+      "row": 0,
+      "count": 4,
+      "frameMs": 200,
+      "loop": true
+    },
+    "shoot": {
+      "row": 1,
+      "count": 5,
+      "frameMs": 105
+    },
+    "drink": {
+      "row": 2,
+      "count": 5,
+      "frameMs": 140
+    },
+    "cover": {
+      "row": 3,
+      "count": 4,
+      "frameMs": 105
+    },
+    "hit": {
+      "row": 4,
+      "count": 3,
+      "frameMs": 100
+    },
+    "break": {
+      "row": 5,
+      "count": 4,
+      "frameMs": 95
+    },
+    "elimination": {
+      "row": 6,
+      "count": 6,
+      "frameMs": 105
+    },
+    "victory": {
+      "row": 7,
+      "count": 6,
+      "frameMs": 110,
+      "loop": true
+    }
+  }
+}
