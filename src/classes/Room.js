@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { BlitzGame, BLITZ_RULES } from './BlitzGame.js';
 import { Game } from './Game.js';
 import { Player } from './Player.js';
 import { QuestionManager } from './QuestionManager.js';
@@ -6,19 +7,53 @@ import { QuestionManager } from './QuestionManager.js';
 export const AVATARS = Object.freeze(['bandit', 'sheriff', 'outlaw', 'gunslinger', 'gambler', 'undertaker']);
 const BOT_NAMES = ['Dusty', 'Sage', 'Cinder', 'Clover', 'Talon', 'Dusk'];
 const SEATS = Array.from({ length: 6 }, (_, index) => index);
+const CHAT_HISTORY = 50;
+const CHAT_MAX_LENGTH = 200;
+const CHAT_INTERVAL_MS = 1_000;
+
+function defaultRoundLimit(mode) {
+  return mode === 'blitz' ? BLITZ_RULES.maxRounds : null;
+}
+
+function validateSettingsObject(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Invalid room settings.');
+}
+
+function roomSettings(mode, settings = {}) {
+  if (mode !== 'classic' && mode !== 'blitz') throw new Error('Choose Classic or Blitz.');
+  validateSettingsObject(settings);
+  const { answerSeconds, maxPlayers = 6, roundLimit = defaultRoundLimit(mode),
+    visibility = 'private' } = settings;
+  if (answerSeconds !== undefined && (!Number.isInteger(answerSeconds) || answerSeconds < 10 || answerSeconds > 90)) {
+    throw new Error('Choose an answer time from 10 to 90 seconds.');
+  }
+  if (!Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 6) throw new Error('Choose 2 to 6 players.');
+  if (!(mode === 'classic' && roundLimit === null)
+    && (!Number.isInteger(roundLimit) || roundLimit < 1 || roundLimit > 15)) {
+    throw new Error('Choose 1 to 15 rounds.');
+  }
+  if (!['private', 'public', 'locked'].includes(visibility)) throw new Error('Choose Code Only, Public, or Locked.');
+  return Object.freeze({ answerSeconds, maxPlayers, roundLimit, visibility });
+}
 
 export class Room {
   #entries = new Map();
   #hostId = null;
   #game = null;
+  #mode;
+  #settings;
   #questions;
   #gameOptions;
   #disconnectGraceMs;
   #onChange;
   #rematchVotes = new Set();
+  #chat = [];
+  #nextChatId = 1;
 
-  constructor(code, { questions, gameOptions, disconnectGraceMs = 30_000, onChange }) {
+  constructor(code, { questions, gameOptions, disconnectGraceMs = 30_000, mode = 'classic', settings, onChange }) {
     this.code = code;
+    this.#mode = mode;
+    this.#settings = roomSettings(mode, settings);
     this.#questions = questions;
     this.#gameOptions = gameOptions;
     this.#disconnectGraceMs = disconnectGraceMs;
@@ -27,6 +62,13 @@ export class Room {
 
   get phase() { return this.#game?.phase ?? 'lobby'; }
   get empty() { return ![...this.#entries.values()].some(entry => !entry.player.bot); }
+
+  publicLobby() {
+    if (this.#settings.visibility !== 'public' || this.phase !== 'lobby'
+      || !this.#hostId || this.#entries.size >= this.#settings.maxPlayers) return null;
+    return { code: this.code, mode: this.#mode, host: this.#entries.get(this.#hostId).player.name,
+      players: this.#entries.size, maxPlayers: this.#settings.maxPlayers };
+  }
 
   #available() {
     return [...this.#entries.values()].map(entry => entry.player).filter(player => player.connected)
@@ -38,16 +80,26 @@ export class Room {
     this.#hostId = this.#available().find(player => !player.bot)?.id ?? null;
   }
 
-  #notify() { this.#onChange(this); }
+  #notify(playerId) { this.#onChange(this, playerId); }
+
+  #ensureAvailableName(name, currentPlayerId) {
+    if ([...this.#entries.values()].some(({ player }) =>
+      player.id !== currentPlayerId && player.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('That name is already in use in this room.');
+    }
+  }
 
   addPlayer({ name, avatar }, socketId) {
     if (this.phase !== 'lobby') throw new Error('That room is already playing.');
-    const roster = [...this.#entries.values()].map(entry => entry.player);
-    const seat = SEATS.find(index => !roster.some(player => player.seat === index));
-    if (seat === undefined) throw new Error('This room already has six players.');
-    if (roster.some(player => player.name.toLowerCase() === name.toLowerCase())) {
-      throw new Error('That name is already in use in this room.');
+    if (socketId !== null && this.#entries.size && this.#settings.visibility === 'locked') {
+      throw new Error('The host has locked this room.');
     }
+    const roster = [...this.#entries.values()].map(entry => entry.player);
+    if (roster.length >= this.#settings.maxPlayers) {
+      throw new Error(this.#settings.maxPlayers === 6 ? 'This room already has six players.' : 'This room is full.');
+    }
+    this.#ensureAvailableName(name);
+    const seat = SEATS.find(index => !roster.some(player => player.seat === index));
     const bot = socketId === null;
     const player = new Player({ id: randomUUID(), name, avatar, seat, bot });
     const token = bot ? null : randomBytes(24).toString('base64url');
@@ -118,6 +170,52 @@ export class Room {
     this.#notify();
   }
 
+  updateSettings(player, { mode = this.#mode, settings = {} }) {
+    if (player.id !== this.#hostId) throw new Error('Only the host can change room settings.');
+    if (this.phase !== 'lobby') throw new Error('Room settings can only change in the lobby.');
+    validateSettingsObject(settings);
+
+    const previous = { ...this.#settings };
+    if (mode !== this.#mode && previous.roundLimit === defaultRoundLimit(this.#mode)) {
+      previous.roundLimit = undefined;
+    }
+    const next = roomSettings(mode, { ...previous, ...settings });
+    if (next.maxPlayers < this.#entries.size) throw new Error('Allow at least as many players as there are occupied seats.');
+
+    this.#mode = mode;
+    this.#settings = next;
+    this.#notify();
+  }
+
+  updateProfile(player, profile) {
+    if (this.phase !== 'lobby') throw new Error('Customize your cowboy before the match starts.');
+    this.#ensureAvailableName(profile.name, player.id);
+    player.setProfile(profile);
+    this.#notify();
+    return { profile };
+  }
+
+  postChat(player, text) {
+    const entry = this.#entries.get(player.id);
+    if (!entry?.socketId) throw new Error('Join a room first.');
+    if (typeof text !== 'string' || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
+      throw new Error('Enter a chat message on one line.');
+    }
+    const message = text.trim();
+    if (!message || [...message].length > CHAT_MAX_LENGTH) {
+      throw new Error(`Enter a chat message between 1 and ${CHAT_MAX_LENGTH} characters.`);
+    }
+    const now = performance.now();
+    if (entry.lastChatAt !== undefined && now - entry.lastChatAt < CHAT_INTERVAL_MS) {
+      throw new Error('Wait a second before sending another message.');
+    }
+
+    entry.lastChatAt = now;
+    this.#chat.push({ id: this.#nextChatId++, playerId: player.id, name: player.name, text: message });
+    if (this.#chat.length > CHAT_HISTORY) this.#chat.shift();
+    this.#notify();
+  }
+
   #canStart() {
     return this.phase === 'lobby' && this.#entries.get(this.#hostId)?.player.ready === true
       && this.#available().length >= 2;
@@ -135,8 +233,12 @@ export class Room {
     this.#pruneOffline();
     this.#game?.dispose();
     this.#rematchVotes.clear();
-    this.#game = new Game(this.#available(), new QuestionManager(this.#questions, this.#gameOptions.random), {
-      ...this.#gameOptions, onChange: () => this.#notify(),
+    const Match = this.#mode === 'blitz' ? BlitzGame : Game;
+    const { answerSeconds, roundLimit } = this.#settings;
+    this.#game = new Match(this.#available(), new QuestionManager(this.#questions, this.#gameOptions.random), {
+      ...this.#gameOptions, maxRounds: roundLimit,
+      times: { ...this.#gameOptions.times, ...(answerSeconds !== undefined && { question: answerSeconds * 1000 }) },
+      onChange: playerId => this.#notify(playerId),
     });
     this.#game.startRound();
   }
@@ -156,7 +258,12 @@ export class Room {
 
   submitAction(player, decision, round) {
     if (!this.#game) throw new Error('The match has not started.');
+    if (this.#mode === 'blitz') throw new Error('Blitz rounds are decided by your answers.');
     this.#game.submitAction(player, decision, round);
+  }
+
+  answersFor(playerId) {
+    return this.#mode === 'blitz' ? this.#game?.answersFor(playerId) ?? [] : [];
   }
 
   #canRematch() {
@@ -192,14 +299,19 @@ export class Room {
   }
 
   snapshot() {
+    const match = this.#game?.snapshot();
     return {
-      ...(this.#game?.snapshot() ?? {
+      ...(match ?? {
         phase: 'lobby', round: 0, phaseStartedAt: null, endsAt: null, question: null, event: null, availableActions: [],
         answerReveal: null, moveReveal: null, resolution: null, winnerId: null, rankings: [],
         players: [...this.#entries.values()].map(({ player }) => ({
           ...player.toPublic(), answered: false, decided: false,
         })).sort((a, b) => a.seat - b.seat),
       }),
+      mode: this.#mode,
+      settings: { ...this.#settings, answerSeconds: this.#settings.answerSeconds ?? (this.#mode === 'blitz' ? 35 : 20) },
+      blitz: this.#mode === 'blitz' ? match?.blitz ?? { maxRounds: this.#settings.roundLimit, ownAnswers: [], roundResults: null } : null,
+      chat: [...this.#chat],
       code: this.code, hostId: this.#hostId, canStart: this.#canStart(),
       canRematch: this.#canRematch(), rematchVotes: [...this.#rematchVotes], serverNow: Date.now(),
     };
@@ -209,5 +321,6 @@ export class Room {
     this.#game?.dispose();
     for (const entry of this.#entries.values()) clearTimeout(entry.graceTimer);
     this.#entries.clear();
+    this.#chat.length = 0;
   }
 }

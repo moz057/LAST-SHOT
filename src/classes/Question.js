@@ -14,6 +14,12 @@ function singularForms(value) {
   return [];
 }
 
+export class InvalidAnswerError extends Error {
+  constructor() {
+    super('That answer isn’t accepted. Try another.');
+  }
+}
+
 export class Question {
   #answers = new Map();
   #choices = [];
@@ -50,8 +56,19 @@ export class Question {
     return matches.size === 1 ? matches.values().next().value : null;
   }
 
-  pickAnswer(random) {
-    return this.#choices[Math.floor(random() * this.#choices.length)].answer;
+  resolveSubmission(answer) {
+    if (typeof answer !== 'string' || !answer.trim() || [...answer].length > 80 || /\p{Cc}/u.test(answer)) {
+      throw new Error('Enter an answer between 1 and 80 characters.');
+    }
+    const submission = answer.trim();
+    const choice = this.match(submission);
+    if (!choice) throw new InvalidAnswerError();
+    return { submission, choice };
+  }
+
+  pickAnswer(random, submitted) {
+    const choices = submitted ? this.#choices.filter(choice => !submitted.has(choice.key)) : this.#choices;
+    return choices[Math.floor(random() * choices.length)]?.answer;
   }
 
   toPublic() {

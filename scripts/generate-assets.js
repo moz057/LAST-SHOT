@@ -660,6 +660,7 @@ function ground(image) {
 const town = sunset();
 save(town, 'backgrounds', 'desert-sunset');
 ground(town);
+save(town, 'backgrounds', 'desert-landscape');
 town.ellipse(70, 119, 52, 6, '#a96248');
 town.ellipse(137, 114, 31, 4, '#ad6b51');
 town.ellipse(306, 121, 61, 6, '#a86249');

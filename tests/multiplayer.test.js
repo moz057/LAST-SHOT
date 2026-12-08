@@ -79,6 +79,7 @@ test('real Socket.IO clients can create/join a private room with a six-player li
   assert.match(created.code, /^[A-Z2-9]{6}$/);
   assert.match(created.token, /^[A-Za-z0-9_-]{32}$/);
   const lobby = await host.wait(atPhase('lobby'));
+  assert.equal(lobby.mode, 'classic');
   assert.equal(lobby.answerReveal, null);
   assert.equal(lobby.players[0].name, 'Ada West');
   assert.equal(lobby.selfId, created.playerId);
@@ -219,7 +220,7 @@ test('disconnect transfers host, a token resumes the seat, and expiry determines
   assert.equal((await retry.send('room:resume', { code: seat.code, token: seat.token })).ok, false);
 });
 
-test('the answer board releases one row at a time by ascending power, with separate uniqueness ratings', async context => {
+test('the answer board reveals rows by ascending power and labels a lower-scoring rare answer Rarest Solo', async context => {
   const { connect } = await serve(context, {
     times: { ...times, question: 450, reveal: 500 },
     chooseEvent: () => SPECIAL_EVENTS.find(event => event.id === 'follow-the-herd'),
@@ -262,7 +263,7 @@ test('the answer board releases one row at a time by ascending power, with separ
   const expected = [
     { id: ids[0], answer: null, valid: false, matchCount: 0, power: 0, rating: 'missing' },
     { id: ids[1], answer: null, valid: false, matchCount: 0, power: 0, rating: 'missing' },
-    { id: ids[5], answer: answers[5], valid: true, matchCount: 1, power: 1, rating: 'legendary' },
+    { id: ids[5], answer: answers[5], valid: true, matchCount: 1, power: 1, rating: 'rarest' },
     { id: ids[4], answer: answers[4], valid: true, matchCount: 1, power: 16, rating: 'solo' },
     { id: ids[2], answer: answers[2], valid: true, matchCount: 2, power: 30, rating: 'shared' },
     { id: ids[3], answer: answers[3], valid: true, matchCount: 2, power: 30, rating: 'shared' },
@@ -315,6 +316,7 @@ test('default round pacing reveals answers and locked moves individually before 
   assert.equal(first.answerReveal.entries[0].answer, 'Apple');
   const board = await host.wait(state => state.answerReveal?.entries.length === 2, 5_000);
   assert.deepEqual(board.answerReveal.entries.map(entry => entry.answer), ['Apple', 'Mangosteen']);
+  assert.deepEqual(board.answerReveal.entries.map(entry => entry.rating), ['solo', 'legendary']);
   assert.ok(board.serverNow - first.serverNow >= 1_990);
   assert.ok(board.serverNow - first.serverNow < 2_700);
   assert.ok(board.endsAt - board.serverNow >= 2_990);
@@ -373,7 +375,7 @@ test('Blind Draw shows answers but hides Power Points until resolution, and No M
   const board = await a.wait(state => state.answerReveal?.entries.length === 2);
   assert.deepEqual(board.answerReveal.entries.map(entry => entry.answer), ['Mangosteen', 'Rambutan']);
   assert.ok(board.answerReveal.entries.every(entry => entry.power === null));
-  assert.ok(board.answerReveal.entries.every(entry => entry.rating === 'legendary'));
+  assert.ok(board.answerReveal.entries.every(entry => entry.rating === 'rarest'));
   const moveIntro = await a.wait(atPhase('move-intro', 1));
   assert.deepEqual(moveIntro.availableActions, []);
   assert.ok(moveIntro.players.every(player => player.answer && !('power' in player)));
@@ -412,4 +414,282 @@ test('practice bots fill seats and make real server-controlled decisions on the 
   const recap = await host.wait(atPhase('resolution', 1));
   assert.equal(recap.resolution.players.find(player => player.id === bot.id).kind, 'shoot');
   assert.ok(recap.players.every(player => player.health < 100));
+});
+
+test('Blitz keeps answers private, divides jinx points, and reveals only the top three answers in ranked order', async context => {
+  const { connect } = await serve(context, { times: { ...times, reveal: 320, summary: 250 } });
+  const [host, guest, third] = await Promise.all([connect(), connect(), connect()]);
+  assert.equal((await host.send('room:create', { ...profile('Ada'), mode: 'unknown' })).ok, false);
+  const seat = await host.send('room:create', { ...profile('Ada'), mode: 'blitz', settings: { roundLimit: 2 } });
+  const rival = await guest.send('room:join', { ...profile('Bea'), code: seat.code });
+  const other = await third.send('room:join', { ...profile('Cleo'), code: seat.code });
+  assert.equal((await guest.wait(atPhase('lobby'))).mode, 'blitz');
+  await host.send('lobby:ready', { ready: true });
+  await host.send('lobby:start');
+  const open = await host.wait(atPhase('question', 1));
+  assert.equal(open.blitz.maxRounds, 2);
+  assert.deepEqual(open.availableActions, []);
+  const reveals = [];
+  guest.socket.on('state', state => {
+    if (state.round === 1 && state.answerReveal) reveals.push(state);
+  });
+  assert.equal((await host.send('match:answer', { answer: 'bicycle', round: 1 })).errorCode, 'invalid-answer');
+  assert.equal((await host.send('match:answer', { answer: 'Purple mangosteen', round: 1 })).ok, true);
+  assert.equal((await host.send('match:answer', { answer: 'Mangosteen', round: 1 })).ok, false);
+  assert.equal((await host.send('match:answer', { answer: 'Apples', round: 1 })).ok, true);
+  assert.deepEqual((await host.wait(state => state.blitz.ownAnswers.length === 2)).blitz.ownAnswers, ['Mangosteen', 'Apple']);
+  assert.deepEqual(guest.current().blitz.ownAnswers, []);
+  assert.equal(guest.current().blitz.roundResults, null);
+  assert.ok(guest.current().players.every(player => !('answer' in player) && player.blitzPoints === 0));
+
+  host.socket.disconnect();
+  const rejoined = await connect();
+  assert.equal((await rejoined.send('room:resume', { code: seat.code, token: seat.token })).ok, true);
+  assert.deepEqual((await rejoined.wait(atPhase('question', 1))).blitz.ownAnswers, ['Mangosteen', 'Apple']);
+  assert.equal((await guest.send('match:answer', { answer: 'Pear', round: 2 })).ok, false);
+  assert.equal((await guest.send('match:answer', { answer: 'Apple', round: 1 })).ok, true);
+  assert.equal((await guest.send('match:answer', { answer: 'Pear', round: 1 })).ok, true);
+  assert.equal((await third.send('match:answer', { answer: 'apple', round: 1 })).ok, true);
+  assert.equal((await third.send('match:answer', { answer: 'Rambutan', round: 1 })).ok, true);
+
+  const recap = await guest.wait(atPhase('summary', 1));
+  assert.ok(reveals[0].phaseStartedAt >= open.endsAt - 2);
+  assert.deepEqual(reveals.map(({ answerReveal }) => [answerReveal.entries.length, answerReveal.windingUp]), [
+    [0, false], [1, false], [2, false], [2, true], [3, false],
+  ]);
+  assert.ok(reveals[3].serverNow - reveals[2].serverNow >= 40);
+  assert.ok(reveals[4].serverNow - reveals[3].serverNow >= 40);
+  assert.ok(reveals.every(state => state.blitz.roundResults === null && state.players.every(player => player.blitzPoints === 0)));
+  assert.deepEqual(reveals.at(-1).answerReveal, { total: 3, windingUp: false, entries: [
+    { rank: 3, answer: 'Pear', points: 15, matchCount: 1, playerIds: [rival.playerId] },
+    { rank: 2, answer: 'Rambutan', points: 30, matchCount: 1, playerIds: [other.playerId] },
+    { rank: 1, answer: 'Mangosteen', points: 30, matchCount: 1, playerIds: [seat.playerId] },
+  ] });
+  assert.equal(recap.blitz.roundResults, null);
+  assert.deepEqual(recap.rankings, []);
+  assert.ok(recap.players.every(player => player.health === 100));
+  assert.deepEqual(recap.players.map(player => player.blitzPoints), [31, 16, 31]);
+  const next = await guest.wait(atPhase('question', 2));
+  assert.deepEqual(next.blitz.ownAnswers, []);
+  assert.equal(next.blitz.roundResults, null);
+  assert.deepEqual(next.players.map(player => player.blitzPoints), [31, 16, 31]);
+  const secondReveals = [];
+  guest.socket.on('state', state => {
+    if (state.round === 2 && state.answerReveal) secondReveals.push(state.answerReveal);
+  });
+  assert.equal((await guest.send('match:answer', { answer: 'Pear', round: 2 })).ok, true);
+  const ended = await guest.wait(atPhase('ended', 2));
+  assert.deepEqual(secondReveals.map(reveal => [reveal.entries.length, reveal.windingUp]), [[0, false], [0, true], [1, false]]);
+  assert.deepEqual(ended.blitz.roundResults.map(result => result.round), [1, 2]);
+  const results = new Map(ended.blitz.roundResults[0].players.map(result => [result.id, result]));
+  assert.deepEqual(results.get(seat.playerId), { id: seat.playerId, points: 31, answers: [
+    { text: 'Mangosteen', points: 30, jinxed: false }, { text: 'Apple', points: 1, jinxed: true },
+  ] });
+  assert.equal(results.get(rival.playerId).points, 16);
+  assert.equal(results.get(other.playerId).points, 31);
+  assert.equal(ended.blitz.roundResults[1].players.find(result => result.id === rival.playerId).points, 15);
+});
+
+test('Blitz draws on an exact points tie after five rounds and preserves the mode in a rematch', async context => {
+  const { connect } = await serve(context, { times: { ...times, question: 400, reveal: 160 } });
+  const [a, b, c] = await Promise.all([connect(), connect(), connect()]);
+  const { code, playerId: aId } = await a.send('room:create', { ...profile('Ada'), mode: 'blitz' });
+  const { playerId: bId } = await b.send('room:join', { code, ...profile('Bea') });
+  await c.send('room:join', { code, ...profile('Cleo') });
+  await a.send('lobby:ready', { ready: true });
+  await a.send('lobby:start');
+
+  for (let round = 1; round <= 5; round++) {
+    await a.wait(atPhase('question', round));
+    if (round === 1) {
+      await a.send('match:answer', { answer: 'Mangosteen', round });
+      await a.send('match:answer', { answer: 'Apple', round });
+      await b.send('match:answer', { answer: 'Rambutan', round });
+      await b.send('match:answer', { answer: 'Apple', round });
+      await c.send('match:answer', { answer: 'Apples', round });
+    }
+  }
+
+  const ended = await b.wait(atPhase('ended', 5));
+  assert.equal(ended.winnerId, null);
+  assert.deepEqual(ended.rankings.map(rider => rider.place), [1, 1, 3]);
+  assert.ok(ended.rankings.slice(0, 2).some(rider => rider.id === bId));
+  const ada = ended.rankings.find(rider => rider.id === aId);
+  assert.equal(ada.stats.blitzPoints, 31);
+  assert.equal(ada.stats.jinxes, 1);
+  assert.equal(ada.stats.uniqueAnswers, 1);
+  for (const cowboy of [a, b, c]) assert.equal((await cowboy.send('match:rematch')).ok, true);
+  const next = await b.wait(atPhase('countdown', 1));
+  assert.equal(next.mode, 'blitz');
+  assert.ok(next.players.every(player => player.health === 100 && player.blitzPoints === 0));
+});
+
+test('Blitz practice bots submit several distinct words while the question is open', async context => {
+  const { connect } = await serve(context, { random: () => 0.1, times: { ...times, question: 900, summary: 350 } });
+  const host = await connect();
+  await host.send('room:create', { ...profile('Ada'), mode: 'blitz', settings: { roundLimit: 1 } });
+  await host.send('lobby:addBot');
+  const bot = (await host.wait(state => state.players.some(player => player.bot))).players.find(player => player.bot);
+  await host.send('lobby:ready', { ready: true });
+  assert.equal((await host.send('lobby:start')).ok, true);
+  await host.wait(atPhase('question', 1));
+  const ended = await host.wait(atPhase('ended', 1));
+  const result = ended.blitz.roundResults[0].players.find(entry => entry.id === bot.id);
+  assert.ok(result.answers.length > 1);
+  assert.equal(new Set(result.answers.map(answer => answer.text)).size, result.answers.length);
+  assert.ok(result.points > 0);
+});
+
+test('room chat stays within one room and persists across reconnects and phases', async context => {
+  const { connect } = await serve(context);
+  const [host, guest, outsider] = await Promise.all([connect(), connect(), connect()]);
+  assert.equal((await outsider.send('chat:send', { text: 'Hi' })).ok, false);
+  const seat = await host.send('room:create', profile('Ada'));
+  await guest.send('room:join', { ...profile('Bea'), code: seat.code });
+  await outsider.send('room:create', profile('Cleo'));
+  assert.deepEqual((await outsider.wait(atPhase('lobby'))).chat, []);
+  assert.equal((await host.send('chat:send', { text: '   ' })).ok, false);
+  assert.equal((await host.send('chat:send', { text: 'a'.repeat(201) })).ok, false);
+  assert.equal((await host.send('chat:send', { text: 'First\nsecond' })).ok, false);
+  assert.equal((await host.send('chat:send', { text: '  Howdy <cowboy>!  ', name: 'Bea' })).ok, true);
+  const { chat } = await guest.wait(state => state.chat.length === 1);
+  assert.equal(chat[0].playerId, seat.playerId);
+  assert.equal(chat[0].name, 'Ada');
+  assert.equal(chat[0].text, 'Howdy <cowboy>!');
+  assert.equal((await host.send('chat:send', { text: 'Too soon' })).ok, false);
+  assert.deepEqual(outsider.current().chat, []);
+
+  await host.send('lobby:ready', { ready: true });
+  await host.send('lobby:start');
+  assert.deepEqual((await guest.wait(atPhase('question', 1))).chat, chat);
+  host.socket.disconnect();
+  const resumed = await connect();
+  assert.equal((await resumed.send('room:resume', { code: seat.code, token: seat.token })).ok, true);
+  assert.deepEqual((await resumed.wait(atPhase('question', 1))).chat, chat);
+});
+
+test('hosts can list a public room, limit seats, and set a timed Classic round limit', async context => {
+  const { connect } = await serve(context);
+  const [host, guest, outsider] = await Promise.all([connect(), connect(), connect()]);
+  assert.equal((await host.send('room:create', { ...profile('Ada'), settings: { answerSeconds: 3 } })).ok, false);
+  assert.equal((await outsider.send('room:create', profile('Cleo'))).ok, true);
+  assert.deepEqual((await guest.send('lobbies:list')).lobbies, []);
+  const settings = { visibility: 'public', maxPlayers: 2, answerSeconds: 10, roundLimit: 1 };
+  const { code, playerId } = await host.send('room:create', { ...profile('Ada'), settings });
+  assert.deepEqual((await host.wait(atPhase('lobby'))).settings, settings);
+  assert.deepEqual((await guest.send('lobbies:list')).lobbies, [{ code, host: 'Ada', mode: 'classic', players: 1, maxPlayers: 2 }]);
+  const { playerId: guestId } = await guest.send('room:join', { code, ...profile('Bea') });
+  assert.deepEqual((await guest.send('lobbies:list')).lobbies, []);
+  assert.match((await host.send('lobby:addBot')).error, /full/);
+  await host.send('lobby:ready', { ready: true });
+  await host.send('lobby:start');
+  const question = await host.wait(atPhase('question', 1));
+  assert.equal(question.endsAt - question.phaseStartedAt, 10_000);
+  await host.send('match:answer', { round: 1, answer: 'Mangosteen' });
+  await guest.send('match:answer', { round: 1, answer: 'Apple' });
+  await host.wait(atPhase('decision', 1));
+  await host.send('match:action', { round: 1, kind: 'shoot', targetId: guestId });
+  await guest.send('match:action', { round: 1, kind: 'drink' });
+  const ended = await host.wait(atPhase('ended', 1));
+  assert.equal(ended.winnerId, playerId);
+  assert.deepEqual(ended.rankings.map(({ place }) => place), [1, 2]);
+  assert.ok(ended.players.every(({ alive }) => alive));
+});
+
+test('only the lobby host can change the mode and rules after creating a room', async context => {
+  const { connect } = await serve(context);
+  const [host, guest, third, visitor] = await Promise.all([connect(), connect(), connect(), connect()]);
+  assert.match((await host.send('lobby:settings', { mode: 'blitz' })).error, /Join a room first/);
+  const { code } = await host.send('room:create', profile('Ada'));
+  await guest.send('room:join', { ...profile('Bea'), code });
+  await third.send('room:join', { ...profile('Cleo'), code });
+  const original = await host.wait(state => state.phase === 'lobby' && state.players.length === 3);
+  assert.equal(original.mode, 'classic');
+  assert.deepEqual(original.settings, { answerSeconds: 20, roundLimit: null, maxPlayers: 6, visibility: 'private' });
+  assert.match((await guest.send('lobby:settings', { mode: 'blitz' })).error, /Only the host/);
+  assert.match((await host.send('lobby:settings', { mode: 'blitz', settings: { maxPlayers: 2 } })).error, /occupied seats/);
+  assert.match((await host.send('lobby:settings', { mode: 'blitz', settings: { answerSeconds: 91 } })).error, /10 to 90/);
+  assert.equal(host.current().mode, 'classic');
+
+  assert.equal((await host.send('lobby:settings', { mode: 'blitz' })).ok, true);
+  const blitz = await guest.wait(state => state.mode === 'blitz');
+  assert.equal(blitz.settings.answerSeconds, 35);
+  assert.equal(blitz.blitz.maxRounds, 5);
+  assert.equal((await host.send('lobby:settings', { mode: 'classic' })).ok, true);
+  const classic = await guest.wait(state => state.mode === 'classic');
+  assert.equal(classic.settings.answerSeconds, 20);
+  assert.equal(classic.settings.roundLimit, null);
+
+  const settings = { answerSeconds: 17, roundLimit: 2, maxPlayers: 4, visibility: 'locked' };
+  assert.equal((await host.send('lobby:settings', { mode: 'blitz', settings })).ok, true);
+  const locked = await third.wait(state => state.settings.visibility === 'locked');
+  assert.deepEqual(locked.settings, settings);
+  assert.equal(locked.players.length, 3);
+  assert.deepEqual((await visitor.send('lobbies:list')).lobbies, []);
+  assert.match((await visitor.send('room:join', { ...profile('Dora'), code })).error, /locked/);
+  assert.equal((await host.send('lobby:settings', { settings: { visibility: 'public' } })).ok, true);
+  assert.deepEqual((await visitor.send('lobbies:list')).lobbies, [{ code, host: 'Ada', mode: 'blitz', players: 3, maxPlayers: 4 }]);
+  assert.equal((await visitor.send('room:join', { ...profile('Dora'), code })).ok, true);
+
+  assert.equal((await host.send('lobby:ready', { ready: true })).ok, true);
+  assert.equal((await host.send('lobby:start')).ok, true);
+  const open = await visitor.wait(atPhase('question', 1));
+  assert.equal(open.mode, 'blitz');
+  assert.equal(open.blitz.maxRounds, 2);
+  assert.equal(open.endsAt - open.phaseStartedAt, 17_000);
+  assert.match((await host.send('lobby:settings', { mode: 'classic' })).error, /only change in the lobby/);
+});
+
+test('players can change their own lobby profile', async context => {
+  const { connect } = await serve(context);
+  const [host, guest] = await Promise.all([connect(), connect()]);
+  const settings = { visibility: 'public', answerSeconds: 15, roundLimit: 2, maxPlayers: 3 };
+  const { code, playerId: hostId } = await host.send('room:create', {
+    ...profile('Ada'),
+    mode: 'blitz',
+    settings,
+  });
+  const seat = await guest.send('room:join', { ...profile('Bea'), code });
+  const lobby = await guest.wait(atPhase('lobby'));
+  assert.equal(lobby.mode, 'blitz');
+  assert.deepEqual(lobby.settings, settings);
+  assert.equal(lobby.blitz.maxRounds, 2);
+
+  assert.match((await guest.send('lobby:profile', profile('  aDA '))).error, /already in use/);
+  assert.match((await guest.send('lobby:profile', profile('Bea', 'unknown'))).error, /six cowboys/);
+  const hostEdit = await host.send('lobby:profile', profile('Ada', 'sheriff'));
+  assert.deepEqual(hostEdit.profile, profile('Ada', 'sheriff'));
+  const updated = await guest.wait(state => state.players.find(player => player.id === hostId)?.avatar === 'sheriff');
+  assert.equal(updated.players.find(player => player.id === hostId).name, 'Ada');
+  const guestEdit = await guest.send('lobby:profile', { ...profile('  Bea   West ', 'gambler'), playerId: hostId });
+  assert.deepEqual(guestEdit.profile, profile('Bea West', 'gambler'));
+  const edited = await host.wait(state => state.players.find(player => player.id === seat.playerId)?.name === 'Bea West');
+  assert.deepEqual(edited.players.map(({ id, name, avatar }) => ({ id, name, avatar })), [
+    { id: hostId, ...profile('Ada', 'sheriff') },
+    { id: seat.playerId, ...profile('Bea West', 'gambler') },
+  ]);
+
+  guest.socket.disconnect();
+  const resumed = await connect();
+  assert.equal((await resumed.send('room:resume', { code, token: seat.token })).ok, true);
+  const resumedLobby = await resumed.wait(atPhase('lobby'));
+  assert.equal(resumedLobby.players.find(player => player.id === resumedLobby.selfId).name, 'Bea West');
+  assert.deepEqual(resumedLobby.settings, settings);
+  await host.send('lobby:ready', { ready: true });
+  await host.send('lobby:start');
+  const open = await host.wait(atPhase('question', 1));
+  assert.equal(open.endsAt - open.phaseStartedAt, 15_000);
+  assert.equal((await resumed.wait(atPhase('question', 1))).endsAt, open.endsAt);
+  assert.match((await resumed.send('lobby:profile', profile('Beatrice'))).error, /before the match starts/);
+});
+
+test('a room locked during creation permits practice bots and stays out of public listings', async context => {
+  const { connect } = await serve(context);
+  const [host, visitor] = await Promise.all([connect(), connect()]);
+  const { code } = await host.send('room:create', { ...profile('Ada'), settings: { visibility: 'locked' } });
+  assert.deepEqual((await visitor.send('lobbies:list')).lobbies, []);
+  assert.match((await visitor.send('room:join', { ...profile('Bea'), code })).error, /locked/);
+  assert.equal((await host.send('lobby:addBot')).ok, true);
+  const lobby = await host.wait(state => state.players.some(player => player.bot));
+  assert.equal(lobby.players.length, 2);
 });

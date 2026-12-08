@@ -46,7 +46,7 @@ export function createServer({
   const rooms = new Map();
   let closing = false;
 
-  function publish(room) {
+  function publish(room, recipientId) {
     if (room.empty) {
       room.dispose();
       rooms.delete(room.code);
@@ -54,8 +54,10 @@ export function createServer({
     }
     const snapshot = room.snapshot();
     for (const { socketId, playerId } of room.getConnections()) {
+      if (recipientId !== undefined && playerId !== recipientId) continue;
       io.sockets.sockets.get(socketId)?.emit('state', {
         ...snapshot, selfId: playerId, canStart: snapshot.canStart && snapshot.hostId === playerId,
+        ...(snapshot.blitz && { blitz: { ...snapshot.blitz, ownAnswers: room.answersFor(playerId) } }),
       });
     }
   }
@@ -121,7 +123,7 @@ export function createServer({
       const profile = readProfile(data);
       const code = makeCode(rooms);
       const room = new Room(code, {
-        questions, disconnectGraceMs, onChange: publish,
+        questions, disconnectGraceMs, mode: data.mode, settings: data.settings, onChange: publish,
         gameOptions: { specialRounds, times, random, chooseEvent },
       });
       rooms.set(code, room);
@@ -132,6 +134,16 @@ export function createServer({
       requireFreeSeat();
       const room = findRoom(data.code);
       return bindSeat(room, room.addPlayer(readProfile(data), socket.id));
+    });
+
+    handle('lobbies:list', () => {
+      const lobbies = [];
+      for (const room of rooms.values()) {
+        const lobby = room.publicLobby();
+        if (lobby) lobbies.push(lobby);
+        if (lobbies.length === 32) break;
+      }
+      return { lobbies };
     });
 
     handle('room:resume', ({ code, token }) => {
@@ -147,7 +159,10 @@ export function createServer({
       socket.data.membership = null;
       room.removePlayer(player);
     });
+    memberOnly('chat:send', (room, player, { text }) => room.postChat(player, text));
     memberOnly('lobby:ready', (room, player, { ready }) => room.setReady(player, ready));
+    memberOnly('lobby:settings', (room, player, data) => room.updateSettings(player, data));
+    memberOnly('lobby:profile', (room, player, data) => room.updateProfile(player, readProfile(data)));
     memberOnly('lobby:start', (room, player) => room.start(player));
     memberOnly('lobby:addBot', (room, player) => room.addBot(player));
     memberOnly('match:answer', (room, player, { answer, round }) => room.submitAnswer(player, answer, round));

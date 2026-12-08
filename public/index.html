@@ -19,7 +19,7 @@
       </button>
       <nav aria-label="Game menu" class="top-nav">
         <button class="nav-button" type="button" data-dialog="rules-dialog">How to Play</button>
-        <button class="nav-button" type="button" data-dialog="settings-dialog"><span class="settings-icon" aria-hidden="true"></span>Settings</button>
+        <button class="nav-button" type="button" data-dialog="settings-dialog"><span class="settings-icon" aria-hidden="true"></span>Audio</button>
       </nav>
     </div>
   </header>
@@ -29,10 +29,29 @@
       <div class="hero pixel-frame">
         <div class="hero-world" id="menu-stage" aria-hidden="true"></div>
         <div class="hero-content">
-          <h1 id="main-title" class="hero-title"><canvas id="wordmark" aria-hidden="true" width="48" height="27"></canvas><span class="visually-hidden">Last Shot</span></h1>
+          <h1 id="main-title" class="hero-title" tabindex="-1"><canvas id="wordmark" aria-hidden="true" width="48" height="27"></canvas><span class="visually-hidden">Last Shot</span></h1>
           <p class="tagline">Think differently. Draw wisely.<br>Trust nobody.</p>
-          <button class="pixel-button primary hero-play" type="button" data-dialog="play-dialog">Play<span class="pixel-arrow" aria-hidden="true"></span></button>
-          <p class="hero-detail">2–6 players <span aria-hidden="true"></span> Private rooms</p>
+          <form id="room-entry-form" class="room-entry" aria-label="Enter a room" novalidate>
+            <label class="field-label" for="player-name">Your nickname</label>
+            <input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your outlaw alias" aria-describedby="entry-error" required>
+            <div class="entry-actions">
+              <button class="pixel-button primary" id="create-room" type="button" disabled>Create a Room</button>
+              <button class="pixel-button" id="browse-rooms" type="button" aria-labelledby="browse-rooms-label" aria-controls="public-rooms" aria-expanded="false" aria-describedby="public-room-count" disabled>
+                <span id="browse-rooms-label">Find a Room</span>
+                <span class="open-room-count" id="public-room-count" hidden></span>
+              </button>
+            </div>
+            <div class="form-row join-room-row">
+              <label class="visually-hidden" for="join-code">Room code</label>
+              <input id="join-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="6" placeholder="CODE" aria-describedby="entry-error" required>
+              <button type="submit" id="join-room" class="pixel-button" disabled>Join</button>
+            </div>
+            <p id="entry-error" class="form-error" role="status"></p>
+          </form>
+          <section id="public-rooms" aria-label="Public rooms" hidden>
+            <p id="public-room-status" role="status"></p>
+            <ul id="public-room-list"></ul>
+          </section>
         </div>
       </div>
       <section class="cast" aria-labelledby="cast-title">
@@ -48,20 +67,69 @@
         <h1 id="lobby-title" tabindex="-1">The Lobby</h1>
         <button class="pixel-button quiet compact" type="button" data-leave>Leave Room</button>
       </div>
-      <div class="lobby-layout">
-        <section class="board lobby-roster" aria-labelledby="roster-title">
+      <div class="lobby-board board">
+        <section class="lobby-section lobby-invite" aria-labelledby="room-title">
+          <div class="room-code-line">
+            <div>
+              <h2 id="room-title">Room Code</h2>
+              <p id="room-code" class="room-code mono"></p>
+            </div>
+            <button type="button" id="copy-code" class="pixel-button quiet compact">Copy Invite</button>
+          </div>
+          <p id="lobby-rules" class="lobby-hint"></p>
+        </section>
+        <section class="lobby-section lobby-roster" aria-labelledby="roster-title">
           <div class="section-title"><h2 id="roster-title">Cowboys</h2><span id="room-count" class="mono"></span></div>
           <ul id="roster" class="roster-list"></ul>
+          <div class="lobby-controls roster-controls">
+            <button class="pixel-button compact" type="button" id="customize-cowboy" aria-controls="lobby-profile-form" aria-expanded="false">Customize Cowboy</button>
+            <button class="pixel-button quiet compact" type="button" id="bot-button" hidden>Add Practice Bot</button>
+          </div>
+          <form id="lobby-profile-form" class="lobby-profile" novalidate hidden>
+            <fieldset id="lobby-profile-fields">
+              <legend class="visually-hidden">Customize your cowboy</legend>
+              <label class="field-label" for="lobby-player-name">Username</label>
+              <input class="profile-name" id="lobby-player-name" maxlength="20" autocomplete="nickname" required>
+              <div id="lobby-avatar-picker" class="avatar-picker" role="group" aria-label="Cowboy appearances"></div>
+              <div class="lobby-controls">
+                <button class="pixel-button primary compact" type="submit">Save Cowboy</button>
+                <button class="pixel-button quiet compact" id="cancel-cowboy" type="button">Cancel</button>
+              </div>
+            </fieldset>
+            <p id="lobby-profile-error" class="form-error" role="status"></p>
+          </form>
         </section>
-        <section class="board lobby-tools" aria-labelledby="room-title">
-          <h2 id="room-title">Room Code</h2>
-          <div id="room-code" class="room-code mono"></div>
-          <button type="button" id="copy-code" class="pixel-button quiet">Copy Code</button>
-          <p class="lobby-hint">Share this code with your friends so they can join.</p>
+        <section class="lobby-section lobby-setup" id="lobby-setup" aria-labelledby="room-setup-title" hidden>
+          <div class="section-title"><h2 id="room-setup-title">Room Settings</h2></div>
+          <div id="room-settings-editor">
+            <fieldset id="room-settings-fields" class="room-settings-fields">
+              <legend class="visually-hidden">Match rules</legend>
+              <fieldset class="room-mode">
+                <legend>Game mode</legend>
+                <div class="mode-options">
+                  <label class="mode-option"><input type="radio" name="gameMode" value="classic" checked><span><strong>Classic</strong><small>One answer, then a showdown.</small></span></label>
+                  <label class="mode-option"><input type="radio" name="gameMode" value="blitz"><span><strong>Blitz</strong><small>Rapid-fire words. Shared answers split points.</small></span></label>
+                </div>
+              </fieldset>
+              <div class="room-config">
+                <label for="room-rounds">Rounds</label>
+                <input id="room-rounds" type="number" min="1" max="15" placeholder="No limit" inputmode="numeric">
+                <label for="room-time">Answer time (seconds)</label>
+                <input id="room-time" type="number" min="10" max="90" placeholder="20" inputmode="numeric">
+                <label for="room-max">Max players</label>
+                <select id="room-max"><option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option></select>
+                <label for="room-visibility">Who can join</label>
+                <select id="room-visibility" aria-describedby="room-visibility-help"><option value="private">Code Only</option><option value="public">Public</option><option value="locked">Locked</option></select>
+                <p id="room-visibility-help">Share an invite link or room code with your friends.</p>
+              </div>
+            </fieldset>
+            <p id="room-settings-status" class="lobby-hint" role="status"></p>
+          </div>
+        </section>
+        <section class="lobby-section lobby-start" aria-label="Match controls">
           <div class="lobby-controls">
-            <button class="pixel-button primary" type="button" id="ready-button">Ready Up</button>
-            <button class="pixel-button" type="button" id="start-button">Start Game</button>
-            <button class="pixel-button quiet" type="button" id="bot-button" hidden>Add Practice Bot</button>
+            <button class="pixel-button quiet" type="button" id="ready-button">Ready Up</button>
+            <button class="pixel-button primary" type="button" id="start-button">Start Game</button>
           </div>
           <p class="lobby-hint" id="lobby-status" role="status"></p>
         </section>
@@ -96,6 +164,7 @@
             <span class="reveal-progress mono" id="answer-reveal-progress" aria-hidden="true"></span>
           </header>
           <ul class="reveal-list" id="answer-reveal-list" role="list" aria-live="polite" aria-relevant="additions"></ul>
+          <p class="reveal-empty" id="answer-reveal-empty" hidden>No accepted answers this round.</p>
         </section>
       </div>
       <section class="game-console board" id="game-console" aria-label="Round actions">
@@ -109,6 +178,13 @@
             <p class="answer-error" id="answer-error" role="status"></p>
           </div>
         </form>
+        <div class="blitz-entry" id="blitz-entry" hidden>
+          <div class="blitz-entry-header">
+            <p id="blitz-word-count" role="status"></p>
+            <p id="blitz-jinx-hint">Shared answers split points.</p>
+          </div>
+          <ul id="blitz-words" class="blitz-words" aria-label="Your accepted answers" role="list"></ul>
+        </div>
         <div id="decision-panel" hidden>
           <div class="action-picker" role="group" aria-label="Round actions">
             <button class="action-option" type="button" data-action="shoot" aria-pressed="false"><img src="/assets/items/revolver.png" width="34" height="34" alt=""><span><strong>Shoot</strong><small data-preview="shoot"></small></span></button>
@@ -118,7 +194,6 @@
           <div class="decision-footer"><p id="decision-hint" aria-live="polite"></p><button class="pixel-button primary" id="confirm-action" type="button">Lock Action</button></div>
         </div>
         <div id="phase-wait" class="phase-wait" hidden><img id="phase-icon" width="30" height="30" alt="" src="/assets/items/badge.png"><p id="phase-message" role="status"></p></div>
-        <ul id="round-recap" class="round-recap" aria-label="Round results" hidden></ul>
       </section>
     </section>
 
@@ -130,11 +205,15 @@
         <h2 id="results-title">Final Rankings</h2>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Match statistics">
           <table>
-            <thead><tr><th scope="col">Rank</th><th scope="col">Cowboy</th><th scope="col">Damage dealt</th><th scope="col">Damage blocked</th><th scope="col">HP restored</th><th scope="col">Unique answers</th></tr></thead>
+            <thead><tr id="results-head" data-mode="classic"><th scope="col">Rank</th><th scope="col">Cowboy</th><th scope="col">Damage dealt</th><th scope="col">Damage blocked</th><th scope="col">HP restored</th><th scope="col">Unique answers</th></tr></thead>
             <tbody id="results-body"></tbody>
           </table>
         </div>
         <p id="unique-award" class="unique-award"></p>
+        <section class="blitz-results" id="blitz-final-recap" aria-labelledby="blitz-final-recap-title" hidden>
+          <h3 id="blitz-final-recap-title">Round Breakdown</h3>
+          <div class="blitz-rounds" id="blitz-rounds"></div>
+        </section>
         <div class="end-controls">
           <button class="pixel-button primary" id="rematch-button" type="button">Play Again</button>
           <button class="pixel-button quiet" id="return-lobby" type="button">Return to Lobby</button>
@@ -144,30 +223,54 @@
       </section>
     </section>
 
+    <aside class="rarity-board" id="rarity-board" aria-label="Bounties and standings" hidden>
+      <details open>
+        <summary>Answer Bounties</summary>
+        <ul class="bounty-tiers" role="list">
+          <li><img src="/assets/items/badge.png" alt=""><span>High Bounty</span><strong>25–30</strong></li>
+          <li><img src="/assets/items/power.png" alt=""><span>Gold Spur</span><strong>19–24</strong></li>
+          <li><img src="/assets/items/shield.png" alt=""><span>Silver Spur</span><strong>13–18</strong></li>
+          <li><img src="/assets/items/tonic.png" alt=""><span>Trail Find</span><strong>7–12</strong></li>
+          <li><img src="/assets/items/bullet.png" alt=""><span>Campfire</span><strong>1–6</strong></li>
+        </ul>
+        <p id="bounty-note">Base points before matches and round rules.</p>
+      </details>
+      <section class="standings" aria-labelledby="standings-title">
+        <h2 id="standings-title">Standings</h2>
+        <ol id="standings-list" class="standings-list" role="list"></ol>
+      </section>
+    </aside>
+
+    <aside class="room-chat" id="room-chat" aria-labelledby="chat-title" hidden>
+      <header class="chat-heading">
+        <h2 id="chat-title">Chat</h2>
+        <button type="button" id="chat-toggle" aria-label="Hide chat" aria-controls="chat-content" aria-expanded="true">Hide</button>
+      </header>
+      <div id="chat-content">
+        <div class="chat-log" id="chat-log" role="log" aria-label="Messages" aria-relevant="additions" tabindex="0">
+          <p class="chat-empty" id="chat-empty">No messages yet.</p>
+          <ul class="chat-messages" id="chat-messages" role="list"></ul>
+        </div>
+        <form class="chat-form" id="chat-form" novalidate>
+          <label class="visually-hidden" for="chat-input">Chat message</label>
+          <div class="form-row">
+            <input id="chat-input" name="message" type="text" maxlength="400" placeholder="Say something…" autocomplete="off" enterkeyhint="send" aria-describedby="chat-error" required>
+            <button class="pixel-button compact" id="chat-send" type="submit">Send</button>
+          </div>
+          <p class="form-error" id="chat-error" role="status"></p>
+        </form>
+      </div>
+    </aside>
+
     <footer class="app-footer"><span><img src="/assets/items/badge.png" width="16" height="16" alt=""> Last Shot</span><span id="connection-status" role="status"><i aria-hidden="true"></i><span>Connecting</span></span></footer>
   </main>
 
-  <dialog class="game-dialog" id="play-dialog" aria-labelledby="play-title">
-    <div class="dialog-heading"><h2 id="play-title">Saddle Up</h2><button class="close-button" type="button" aria-label="Close" data-close></button></div>
-    <form id="play-form">
-      <label for="player-name">Username</label>
-      <input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your outlaw alias" required autofocus>
-      <button type="submit" name="mode" value="create" class="pixel-button primary full">Create Room</button>
-      <div class="join-divider"><span>Joining friends?</span></div>
-      <label for="join-code">Room code</label>
-      <div class="form-row">
-        <input id="join-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="Enter code">
-        <button type="submit" name="mode" value="join" class="pixel-button">Join</button>
-      </div>
-      <p id="play-error" class="form-error" role="status"></p>
-    </form>
-  </dialog>
-
   <dialog class="game-dialog rules-dialog" id="rules-dialog" aria-labelledby="rules-title">
     <div class="dialog-heading"><h2 id="rules-title">How to Play</h2><button class="close-button" type="button" aria-label="Close" data-close></button></div>
+    <h3>Classic</h3>
     <p>Start with 100 HP. Survive the showdown and be the last cowboy standing.</p>
     <ol class="rules-steps">
-      <li><strong>Answer in 20 seconds.</strong> Rarer valid answers score more. If two players answer Rambutan, they split its 25 points and get 12 each.</li>
+      <li><strong>Answer before time runs out.</strong> The default is 20 seconds. Rarer valid answers score more. If two players answer Rambutan, they split its 25 points and get 12 each.</li>
       <li><strong>Pick a move in 15 seconds.</strong> Lock one action before the timer runs out. If time runs out, the game picks an available move for you.</li>
       <li><strong>Watch the standoff.</strong> Everyone moves at the same time. Points reset next round. Eliminated cowboys can spectate.</li>
     </ol>
@@ -176,11 +279,18 @@
       <div><dt><img src="/assets/items/tonic.png" alt=""> Drink</dt><dd>Restore 75% of your points as HP, rounded down.</dd></div>
       <div><dt><img src="/assets/items/barrel.png" alt=""> Take Cover</dt><dd>Absorb damage up to 150% of your points, rounded down.</dd></div>
     </dl>
+    <p class="rule-note">The rarest solo answer earns Legendary Draw if it also leads the round in Power Points. Follow the Herd rewards common and matching answers.</p>
+    <h3>Blitz</h3>
+    <ol class="rules-steps">
+      <li><strong>Submit as many answers as you can.</strong> The default is 35 seconds. Every unique answer earns 1–30 points based on its rarity.</li>
+      <li><strong>Watch for jinxes.</strong> Players who give the same answer split its points, rounded down.</li>
+      <li><strong>See the top three answers after each round.</strong> The highest total at the round limit wins. Players with the same winning score draw.</li>
+    </ol>
     <button class="pixel-button primary full" type="button" data-close>Got It</button>
   </dialog>
 
   <dialog class="game-dialog" id="settings-dialog" aria-labelledby="settings-title">
-    <div class="dialog-heading"><h2 id="settings-title">Settings</h2><button class="close-button" type="button" aria-label="Close" data-close></button></div>
+    <div class="dialog-heading"><h2 id="settings-title">Audio Settings</h2><button class="close-button" type="button" aria-label="Close" data-close></button></div>
     <fieldset class="volume-settings">
       <legend class="visually-hidden">Audio</legend>
       <div class="volume-setting"><label for="effects-volume">Sound Effects</label><label class="mute"><input id="effects-muted" type="checkbox"> Mute</label><input id="effects-volume" type="range" min="0" max="100" value="55"></div>
@@ -191,7 +301,7 @@
 
   <dialog class="game-dialog" id="leave-dialog" aria-labelledby="leave-title">
     <div class="dialog-heading"><h2 id="leave-title">Leave the Room?</h2><button class="close-button" type="button" aria-label="Close" data-close></button></div>
-    <p>Leaving during a match forfeits your place in the standoff.</p>
+    <p>Leaving during a match forfeits your place.</p>
     <div class="dialog-actions"><button class="pixel-button quiet" type="button" data-close>Stay</button><button class="pixel-button primary" id="confirm-leave" type="button">Leave Room</button></div>
   </dialog>
 

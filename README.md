@@ -2,7 +2,7 @@
 
 **Think differently. Draw wisely. Trust nobody.**
 
-LAST SHOT is a real-time browser party game for two to six players. Every cowboy starts with 100 HP. Answer a prompt to earn Power Points, then spend the round's power on a shot, a tonic, or cover. The last cowboy standing wins. If the remaining cowboys fall in the same round, the match is a draw.
+LAST SHOT is a real-time browser party game for two to six players. In Classic, start with 100 HP and earn Power Points to spend on a shot, a tonic, or cover. In Blitz, race to name as many high-scoring answers as you can.
 
 ## Launch locally
 
@@ -13,7 +13,13 @@ npm install
 npm start
 ```
 
-Open `http://localhost:3000`. Pick a cowboy, choose **Play**, enter a username, and select **Create Room**. Share the lobby's room code. Other players choose **Play**, enter a username and the code, then select **Join**. The host selects **Ready Up** and can start once at least two participants are connected.
+Open `http://localhost:3000`. Enter a nickname and select **Create a Room** to host. Share the lobby's room code or invite link. Other players enter a nickname and code, then select **Join**. Anyone in the lobby can select **Customize Cowboy** to update their nickname and appearance before the match. The host selects **Ready Up** and can start once at least two participants are connected.
+
+New rooms start in Classic with code-only access. In the lobby, the host can choose Classic or Blitz, 10–90 seconds to answer, 1–15 rounds, and a 2–6 player capacity including bots. Room settings save automatically. Classic can run until one cowboy survives. At a Classic round limit, the surviving cowboy with the most HP wins, with equal HP resulting in a draw.
+
+**Public** rooms appear under **Find a Room**. **Code Only** rooms admit players with the room code or a link from **Copy Invite**. **Locked** rooms allow current players to reconnect and reserve new seats for practice bots.
+
+Use the **Hide** or **Show** button on the chat sidebar to collapse or reopen it. Everyone in the room can see its last 50 messages, including when they rejoin the same seat.
 
 ### Play on the same network
 
@@ -24,7 +30,7 @@ Open `http://localhost:3000`. Pick a cowboy, choose **Play**, enter a username, 
 
 ### Practice with bots
 
-Create a room and select **Add Practice Bot** in the lobby to fill an open seat. The host can add more bots up to the six-player room limit, including in rooms with friends. Ready up and start when you have at least two cowboys. Bots answer and choose moves using the same rules as human players.
+Create a room and select **Add Practice Bot** in the lobby to fill an open seat. The host can add more bots up to the six-player room limit, including in rooms with friends. Ready up and start when you have at least two cowboys. Bots answer and choose moves in Classic and submit several answers per round in Blitz.
 
 The server binds to `0.0.0.0:3000` by default. Set `HOST` or `PORT` to change those values. Set `SPECIAL_ROUNDS=0` to disable special events. The following PowerShell example starts the game on port 3001 with standard rounds.
 
@@ -34,12 +40,12 @@ $env:SPECIAL_ROUNDS = '0'
 npm run dev
 ```
 
-## Play a round
+## Classic
 
 The match and each new round begin with a three-second countdown. The question appears in the middle of the arena, then moves into the header before the answer timer starts.
 
-1. **Answer.** Read the shared prompt and lock one accepted answer within 20 seconds. If the game rejects an answer, try another before the same timer expires. Other players see your submission status once you lock a valid answer.
-2. **Reveal.** The answer leaderboard reveals one cowboy every two seconds, starting with the lowest-scoring answers at the bottom and building toward the highest-scoring at the top. Answers earn Posse Pick for a shared pick, Lone Rider for a solo pick, or Legendary Draw for the rarest solo pick. A player who runs out of time without a valid answer gets No Draw. The completed board stays up for three seconds. Blind Draw ranks by uniqueness and hides Power Points until combat is resolved.
+1. **Answer.** Read the shared prompt and lock one accepted answer before the timer runs out. The default is 20 seconds. If the game rejects an answer, try another before the same timer expires. Other players see your submission status once you lock a valid answer.
+2. **Reveal.** The answer leaderboard reveals one cowboy every two seconds, starting with the lowest-scoring answers at the bottom and building toward the highest-scoring at the top. Posse Pick marks a shared answer and Lone Rider marks a solo answer. The rarest solo earns Legendary Draw if it also ties for the most Power Points. Otherwise it earns Rarest Solo, which is also the label used during Blind Draw. A player who runs out of time without a valid answer gets No Draw. The completed board stays up for three seconds. Blind Draw ranks by uniqueness and hides Power Points until combat is resolved.
 3. **Decide.** After the three-second **Make your move** cue, you have 15 seconds to lock one action. For a shot, select a surviving opponent in the arena. Moves stay private until everyone has locked in or the timer expires.
 4. **Watch the standoff.** The cowboys shoot, drink, or take cover one at a time. Damage and healing appear as each move lands. A cowboy who takes cover against an incoming shot uses their turn immediately. Locked moves still count toward the simultaneous round result, and eliminations are confirmed once all moves have played.
 5. **Review.** Check the round summary and prepare for the next prompt. Damage, healing, and block numbers remain visible in the arena through the summary. Power and cover expire at the end of every round. Eliminated cowboys can spectate.
@@ -56,7 +62,7 @@ After the match, the scoreboard shows rankings, damage dealt, damage blocked, he
 
 ### Scoring
 
-Each accepted answer has a base rarity from 1 to 30. Standard power is `max(1, floor(base rarity / matching submissions))`. Missing answers get 0. Two players who submit Rambutan, with a base rarity of 25, each receive 12 points. A player who is alone in submitting Mangosteen receives all 30 of its points.
+Each accepted answer has a base rarity from 1 to 30. The **Answer Bounties** sign shows the five base point ranges. Standard power is `max(1, floor(base rarity / matching submissions))`. Missing answers get 0. Two players who submit Rambutan, with a base rarity of 25, each receive 12 points. A player who is alone in submitting Mangosteen receives all 30 of its points.
 
 Answer matching uses lowercase text, removes accent marks, normalizes punctuation and spacing, checks the aliases in the bank, and tries unambiguous common plural endings. Forms such as `mangoes` and `manggo` both map to Mango. Matching answers share their canonical count even if their displayed text differs.
 
@@ -73,13 +79,22 @@ A special event appears on rounds 3, 6, and 9. Final Standoff applies from round
 | No Man’s Land | Taking cover is disabled. |
 | Final Standoff | Drinking is disabled and each cowboy still standing after combat loses 10 unavoidable HP. |
 
+## Blitz
+
+By default, each round gives you 35 seconds to submit as many distinct answers as you can. Type in the answer box below the arena and use **Submit** or press Enter for each word. Your words stay private until the round ends, and different spellings or aliases for the same answer count as one word.
+
+- **Unique answer.** Score the word's full rarity value, from 1 to 30 points. Points carry over between rounds.
+- **Jinx.** When two or more cowboys submit the same word, split its value equally and round each share down. A 25-point word matched by two players earns 12 points each.
+
+After each round, the arena reveals the three highest-scoring answers, counting down to first place. Third and second place get 900 milliseconds each. The windup plays after second place finishes, and the first-place answer holds for three seconds. The standings below **Answer Bounties** show the running scores. Final rankings and each round's scoring breakdown appear after the match. The highest total at the round limit wins. The default is five rounds. A tie for first is a draw.
+
 ## How the project is organized
 
 - `server.js` runs Express and Socket.IO and connects client requests to the room and game classes.
 - `src/classes/` contains player state, room management, round transitions, scoring, and simultaneous resolution.
 - `src/actions/` contains the abstract-style `Action` class and its three implementations.
 - `src/events/` defines standard and special round rules.
-- `src/data/questions.json` contains 32 prompts and 1,000 canonical answers.
+- `src/data/questions.json` contains 69 prompts and 2,645 canonical answers shared by Classic and Blitz.
 - `public/` contains the HTML, CSS, Vanilla JavaScript, Canvas renderer, generated pixel art, and Web Audio synthesizer.
 - `public/assets/fonts/` contains the supplied VCR OSD Mono typeface.
 - `scripts/generate-assets.js` generates the original PNGs and animation metadata.

@@ -1,6 +1,9 @@
 import { RoundResolver } from './RoundResolver.js';
 import { ScoreCalculator } from './ScoreCalculator.js';
+import { ANSWER_REVEAL_BEATS, revealInOrder } from './revealInOrder.js';
 import { STANDARD_ROUND, eventForRound } from '../events/RoundEvent.js';
+
+export { InvalidAnswerError } from './Question.js';
 
 export const PHASE_TIMES = Object.freeze({
   countdown: 3_000,
@@ -13,25 +16,20 @@ export const PHASE_TIMES = Object.freeze({
   summary: 3_200,
 });
 
-const ANSWER_REVEAL_BEATS = Object.freeze({ intro: 300, row: 2_000, hold: 3_000 });
 const MOVE_REVEAL_BEATS = Object.freeze({ intro: 0, row: 1_500, hold: 1_500 });
 const LEAD_IN_PHASES = new Set(['countdown', 'question-intro', 'question-transfer', 'move-intro', 'move-reveal']);
 
-export class InvalidAnswerError extends Error {
-  constructor() {
-    super('That answer isn’t accepted. Try another.');
-  }
-}
-
-function answerRating(entry, rarestSolo) {
+function answerRating(entry, rarestSolo, highestPower) {
   if (entry.answer === null) return 'missing';
   if (!entry.valid) return 'invalid';
   if (entry.matchCount > 1) return 'shared';
-  return entry.rarity === rarestSolo ? 'legendary' : 'solo';
+  if (entry.rarity !== rarestSolo) return 'solo';
+  return entry.power === highestPower ? 'legendary' : 'rarest';
 }
 
 export class Game {
   #players;
+  #maxRounds;
   #questions;
   #resolver = new RoundResolver();
   #scorer = new ScoreCalculator();
@@ -58,11 +56,13 @@ export class Game {
   #phaseStartedAt = null;
   #endsAt = null;
   #timer;
+  #revealTimer;
   #botTimers = new Set();
 
   constructor(players, questions, { random = Math.random, times = {}, specialRounds = true,
-    onChange = () => {}, chooseEvent = eventForRound } = {}) {
+    onChange = () => {}, chooseEvent = eventForRound, maxRounds = null } = {}) {
     this.#players = [...players].sort((a, b) => a.seat - b.seat);
+    this.#maxRounds = maxRounds;
     this.#questions = questions;
     this.#random = random;
     this.#times = { ...PHASE_TIMES, ...times };
@@ -107,13 +107,15 @@ export class Game {
 
   dispose() {
     clearTimeout(this.#timer);
+    this.#revealTimer?.cancel();
+    this.#revealTimer = undefined;
     this.#botTimers.forEach(clearTimeout);
     this.#botTimers.clear();
   }
 
   startRound() {
     if (this.#phase !== 'lobby' && this.#phase !== 'summary') return;
-    const outcome = this.checkWinner();
+    const outcome = this.checkWinner(this.#phase === 'summary');
     if (outcome.ended) {
       this.#finish(outcome.winnerId);
       return;
@@ -158,11 +160,7 @@ export class Game {
     if (!this.#accepting('question', round)) throw new Error('This question is closed.');
     if (!player.isAlive()) throw new Error('Eliminated players are spectating.');
     if (this.#answers.has(player.id)) throw new Error('Your answer is already locked.');
-    if (typeof answer !== 'string' || !answer.trim() || [...answer].length > 80 || /\p{Cc}/u.test(answer)) {
-      throw new Error('Enter an answer between 1 and 80 characters.');
-    }
-    const submission = answer.trim();
-    if (!this.#question.match(submission)) throw new InvalidAnswerError();
+    const { submission } = this.#question.resolveSubmission(answer);
     this.#answers.set(player.id, submission);
     if (this.#hasAll(this.#answers)) this.#finishAnswers();
     else this.#onChange();
@@ -190,40 +188,30 @@ export class Game {
     const rarestSolo = entries.reduce((best, entry) => (
       entry.matchCount === 1 ? Math.max(best, entry.rarity) : best
     ), 0);
+    const highestPower = Math.max(0, ...entries.map(entry => entry.power ?? 0));
     const ordered = entries.sort((a, b) => (a.power ?? 0) - (b.power ?? 0)
       || Number(a.valid) - Number(b.valid) || b.matchCount - a.matchCount
       || a.rarity - b.rarity || a.seat - b.seat)
       .map(entry => {
         const { seat, rarity, ...publicEntry } = entry;
-        return { ...publicEntry, rating: answerRating(entry, rarestSolo) };
+        return { ...publicEntry, rating: answerRating(entry, rarestSolo, highestPower) };
       });
 
     this.#revealInOrder('reveal', ordered, ANSWER_REVEAL_BEATS, () => this.#showMoveIntro());
   }
 
-  #revealInOrder(phase, entries, { intro, row, hold }, onComplete) {
+  #revealInOrder(phase, entries, beats, onComplete) {
     this.#revealOrder = entries;
     this.#revealed = 0;
     this.#revealedAt = null;
-    const naturalDuration = intro + row * (entries.length - 1) + hold;
-    const duration = this.#times[phase] ?? naturalDuration;
-    const scale = duration / naturalDuration;
-    const readTime = Math.round(hold * scale);
     this.#setPhase(phase);
-    this.#endsAt = this.#phaseStartedAt + duration;
-
-    // Chain the timers so a late event-loop tick cannot release several answers together.
-    const showNext = () => {
-      this.#revealed++;
-      this.#revealedAt = Date.now();
-      const more = this.#revealed < this.#revealOrder.length;
-      if (!more) this.#endsAt = this.#revealedAt + readTime;
-      this.#timer = more
-        ? setTimeout(showNext, row * scale).unref()
-        : setTimeout(onComplete, readTime).unref();
+    this.#revealTimer = revealInOrder(entries.length, beats, this.#times[phase], (count, revealedAt, endsAt) => {
+      this.#revealed = count;
+      this.#revealedAt = revealedAt;
+      if (endsAt !== null) this.#endsAt = endsAt;
       this.#onChange();
-    };
-    this.#timer = setTimeout(showNext, intro * scale).unref();
+    }, onComplete);
+    this.#endsAt = this.#phaseStartedAt + this.#revealTimer.duration;
     this.#onChange();
   }
 
@@ -295,7 +283,7 @@ export class Game {
       for (const player of this.#pendingWithdrawals) this.#forfeit(player);
     }
     this.#pendingWithdrawals.clear();
-    const outcome = this.checkWinner();
+    const outcome = this.checkWinner(true);
     this.#resolution = { round: this.#round, players: reports, winnerId: outcome.winnerId };
     this.#setPhase('resolution', () => {
       this.#setPhase('summary', () => this.startRound());
@@ -312,7 +300,7 @@ export class Game {
       return;
     }
     const reviewing = this.#phase === 'resolution' || this.#phase === 'summary';
-    if (reviewing && this.checkWinner().ended) return;
+    if (reviewing && this.checkWinner(true).ended) return;
     this.#forfeit(player);
     if (reviewing) return;
     const outcome = this.checkWinner();
@@ -328,9 +316,16 @@ export class Game {
     player.resetRound();
   }
 
-  checkWinner() {
+  checkWinner(roundComplete = false) {
     const live = this.#alive();
-    return { ended: live.length <= 1, winnerId: live.length === 1 ? live[0].id : null };
+    if (live.length <= 1) return { ended: true, winnerId: live[0]?.id ?? null };
+    if (!roundComplete || !this.#roundLimitReached()) return { ended: false, winnerId: null };
+    const [first, second] = live.sort((a, b) => b.getHealth() - a.getHealth());
+    return { ended: true, winnerId: first.getHealth() > second.getHealth() ? first.id : null };
+  }
+
+  #roundLimitReached() {
+    return this.#maxRounds !== null && this.#round >= this.#maxRounds;
   }
 
   #finish(winnerId) {
@@ -342,10 +337,12 @@ export class Game {
 
   #rankings() {
     const rankValue = player => player.isAlive() ? Infinity : player.eliminatedRound;
-    const sorted = [...this.#players].sort((a, b) => rankValue(b) - rankValue(a) || a.seat - b.seat);
+    const compare = (a, b) => this.#roundLimitReached() && a.isAlive() && b.isAlive()
+      ? b.getHealth() - a.getHealth() : rankValue(b) - rankValue(a);
+    const sorted = [...this.#players].sort((a, b) => compare(a, b) || a.seat - b.seat);
     let place = 1;
     return sorted.map((player, index) => {
-      if (index && rankValue(player) !== rankValue(sorted[index - 1])) place = index + 1;
+      if (index && compare(sorted[index - 1], player)) place = index + 1;
       return { id: player.id, name: player.name, avatar: player.avatar, place, stats: player.getStats() };
     });
   }

@@ -13,18 +13,21 @@ export class Player {
   #connected = true;
   #eliminatedRound = null;
   #stats = { damage: 0, blocked: 0, healed: 0, uniqueAnswers: 0 };
+  #name;
+  #avatar;
 
   constructor({ id, name, avatar, seat, bot = false }) {
     Object.defineProperties(this, {
       id: { value: id, enumerable: true },
-      name: { value: name, enumerable: true },
-      avatar: { value: avatar, enumerable: true },
       seat: { value: seat, enumerable: true },
       bot: { value: bot, enumerable: true },
     });
+    this.setProfile({ name, avatar });
     this.#ready = bot;
   }
 
+  get name() { return this.#name; }
+  get avatar() { return this.#avatar; }
   get ready() { return this.#ready; }
   get connected() { return this.#connected; }
   get eliminatedRound() { return this.#eliminatedRound; }
@@ -32,6 +35,11 @@ export class Player {
   getPower() { return this.#power; }
   isAlive() { return this.#health > 0; }
   getStats() { return { ...this.#stats }; }
+
+  setProfile({ name, avatar }) {
+    this.#name = name;
+    this.#avatar = avatar;
+  }
 
   setReady(ready) { this.#ready = this.bot || ready === true; }
   setConnected(connected) { this.#connected = this.bot || connected === true; }

@@ -94,6 +94,13 @@ export class AudioManager {
         tone(392, 390, 0, .105, .12, 'triangle');
         tone(587, 587, .045, .155, .086, 'sine');
         break;
+      case 'answer-windup':
+        [0, .19, .34, .46, .56, .64, .71].forEach((start, index) => {
+          const pitch = 210 + index * 52;
+          tone(pitch, pitch + 30, start, .11, .047 + index * .007, 'triangle');
+          noise('bandpass', 1100 + index * 105, start, .06, .052);
+        });
+        break;
       case 'elimination':
         [62, 57, 50].forEach((note, index) => tone(hz(note), hz(note) * .92, index * .11, .27, .12, 'triangle'));
         break;

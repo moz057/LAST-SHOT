@@ -22,6 +22,7 @@ const STAGE_CUE_MODES = {
 };
 const ANSWER_RATINGS = {
   legendary: 'Legendary Draw',
+  rarest: 'Rarest Solo',
   solo: 'Lone Rider',
   shared: 'Posse Pick',
   invalid: 'Misfire',
@@ -29,6 +30,17 @@ const ANSWER_RATINGS = {
 };
 const PROFILE_KEY = 'last-shot.profile';
 const SESSION_KEY = 'last-shot.room';
+const ROOM_CODE = /^[A-Z2-9]{6}$/;
+const MODE_DEFAULTS = {
+  classic: { answerSeconds: 20, roundLimit: null },
+  blitz: { answerSeconds: 35, roundLimit: 5 },
+};
+const VISIBILITY_LABELS = { public: 'Public', private: 'Code only', locked: 'Locked' };
+const VISIBILITY_HELP = {
+  public: 'Players can find your room in the public lobby list.',
+  private: 'Share an invite link or room code with your friends.',
+  locked: 'Current players can reconnect. New seats are reserved for practice bots.',
+};
 const $ = (selector) => document.querySelector(selector);
 const avatarPath = (id) => `/assets/characters/${AVATARS.some((avatar) => avatar.id === id) ? id : 'bandit'}.png`;
 const savedProfile = readStorage('localStorage', PROFILE_KEY);
@@ -37,8 +49,8 @@ const profile = {
   avatar: AVATARS.some((avatar) => avatar.id === savedProfile?.avatar) ? savedProfile.avatar : 'bandit'
 };
 const screens = Object.fromEntries(['menu', 'lobby', 'game', 'end'].map((name) => [name, $(`#${name}-screen`)]));
-const avatarButtons = new Map();
 const hudNodes = new Map();
+const renderedBlitzResults = new WeakMap();
 const audio = new AudioManager();
 const canvas = element('canvas', 'stage-canvas');
 canvas.width = 400;
@@ -58,43 +70,66 @@ let toastTimer;
 let selection = { kind: null, targetId: null };
 let phaseClock = { at: 0, seconds: null };
 let questionTransfer;
+let chatRoomCode = null;
+let chatCollapsed = readStorage('localStorage', 'last-shot-chat-hidden') ?? matchMedia('(max-width: 880px)').matches;
+let renderedChatId = 0;
+let lobbyEditor;
+let draftAvatar;
+const avatarButtons = addAvatarChoices($('#avatar-picker'), avatar => {
+  profile.avatar = avatar;
+  saveStorage('localStorage', PROFILE_KEY, profile);
+  renderMenu();
+});
+const lobbyAvatarButtons = addAvatarChoices($('#lobby-avatar-picker'), avatar => {
+  draftAvatar = avatar;
+  selectAvatar(lobbyAvatarButtons, draftAvatar);
+});
 
 initialize();
 
 function initialize() {
   paintWordmark();
+  $('#player-name').value = profile.name;
+  bindDialogs();
+  bindAudio();
+  bindRoomControls();
+  bindLobbySettings();
+  bindLobbyProfile();
+  bindChat();
+  bindGameControls();
+  bindSocket();
+  render();
+  const inviteCode = new URLSearchParams(location.search).get('room')?.toUpperCase();
+  if (ROOM_CODE.test(inviteCode ?? '') && !readStorage('sessionStorage', SESSION_KEY)) $('#join-code').value = inviteCode;
+  setInterval(renderClock, 100);
+}
+
+function addAvatarChoices(picker, onSelect) {
+  const buttons = new Map();
   for (const avatar of AVATARS) {
     const button = element('button', 'avatar-choice');
     button.type = 'button';
     button.setAttribute('aria-label', avatar.name);
     button.title = avatar.name;
     button.append(avatarImage(avatar.id, 44), element('span', '', avatar.title));
-    button.addEventListener('click', () => {
-      profile.avatar = avatar.id;
-      saveStorage('localStorage', PROFILE_KEY, profile);
-      renderMenu();
-    });
-    avatarButtons.set(avatar.id, button);
-    $('#avatar-picker').append(button);
+    button.addEventListener('click', () => onSelect(avatar.id));
+    buttons.set(avatar.id, button);
+    picker.append(button);
   }
-  $('#player-name').value = profile.name;
-  bindDialogs();
-  bindAudio();
-  bindRoomControls();
-  bindGameControls();
-  bindSocket();
-  render();
-  setInterval(renderClock, 100);
+  return buttons;
+}
+
+function selectAvatar(buttons, selected) {
+  for (const [avatar, button] of buttons) {
+    button.setAttribute('aria-pressed', String(avatar === selected));
+  }
 }
 
 function bindDialogs() {
   document.addEventListener('click', (event) => {
     const trigger = event.target.closest('[data-dialog]');
     const close = event.target.closest('[data-close]');
-    if (trigger) {
-      if (trigger.dataset.dialog === 'play-dialog') setText($('#play-error'), '');
-      document.getElementById(trigger.dataset.dialog).showModal();
-    }
+    if (trigger) document.getElementById(trigger.dataset.dialog).showModal();
     if (close) close.closest('dialog').close();
   });
   $('#home-button').addEventListener('click', requestLeave);
@@ -122,38 +157,270 @@ function bindAudio() {
 }
 
 function bindRoomControls() {
-  $('#play-form').addEventListener('submit', async (event) => {
+  $('#create-room').addEventListener('click', () => enterRoom('create'));
+  $('#room-entry-form').addEventListener('submit', event => {
     event.preventDefault();
-    if (busy.has('enter')) return;
-    const name = $('#player-name').value.trim();
-    const code = $('#join-code').value.trim().toUpperCase();
-    const mode = event.submitter?.value === 'join' || (!event.submitter && code) ? 'join' : 'create';
-    const error = $('#play-error');
-    if (!name || (mode === 'join' && !code)) {
-      setText(error, name ? 'Enter a room code to join.' : 'Enter a username.');
-      (name ? $('#join-code') : $('#player-name')).focus();
-      return;
-    }
-    setText(error, '');
-    const reply = await perform('enter', `room:${mode}`, { code, name, avatar: profile.avatar });
-    if (!reply.ok) return setText(error, reply.error);
-    profile.name = name;
-    saveStorage('localStorage', PROFILE_KEY, profile);
-    if (reply.code && reply.token) saveStorage('sessionStorage', SESSION_KEY, { code: reply.code, token: reply.token });
-    if ($('#play-dialog').open) $('#play-dialog').close();
-    $('#join-code').value = '';
+    enterRoom('join');
   });
-  $('#join-code').addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    $('#play-form').requestSubmit($('#play-form [value="join"]'));
+  $('#room-entry-form').addEventListener('input', event => {
+    event.target.removeAttribute('aria-invalid');
+    setText($('#entry-error'), '');
   });
-  $('#copy-code').addEventListener('click', copyCode);
+  $('#browse-rooms').addEventListener('click', () => {
+    const open = $('#public-rooms').hidden;
+    setRoomFinder(open);
+    if (open) refreshPublicRooms();
+  });
+  $('#copy-code').addEventListener('click', copyInvite);
   $('#ready-button').addEventListener('click', () => roomOperation('ready', 'lobby:ready', { ready: !selfPlayer()?.ready }));
-  $('#start-button').addEventListener('click', () => roomOperation('start', 'lobby:start'));
+  $('#start-button').addEventListener('click', startLobbyMatch);
   $('#bot-button').addEventListener('click', () => roomOperation('bot', 'lobby:addBot'));
   $('#rematch-button').addEventListener('click', () => roomOperation('rematch', 'match:rematch'));
   $('#return-lobby').addEventListener('click', () => roomOperation('lobby', 'match:lobby'));
+}
+
+async function enterRoom(operation) {
+  if (state || busy.has('enter') || busy.has('resume')) return;
+  const nameInput = $('#player-name');
+  const codeInput = $('#join-code');
+  const error = $('#entry-error');
+  const name = nameInput.value.trim();
+  const code = codeInput.value.trim().toUpperCase();
+  nameInput.removeAttribute('aria-invalid');
+  codeInput.removeAttribute('aria-invalid');
+  if (!name || (operation === 'join' && !ROOM_CODE.test(code))) {
+    const invalid = name ? codeInput : nameInput;
+    setText(error, name ? 'Enter a six-character room code.' : 'Enter your nickname.');
+    invalid.setAttribute('aria-invalid', 'true');
+    invalid.focus();
+    return;
+  }
+
+  setText(error, '');
+  const payload = { name, avatar: profile.avatar, ...(operation === 'join' && { code }) };
+  const reply = await perform('enter', `room:${operation}`, payload);
+  if (!reply.ok) {
+    setText(error, reply.error);
+    return;
+  }
+  Object.assign(profile, { name, avatar: payload.avatar });
+  saveStorage('localStorage', PROFILE_KEY, profile);
+  if (reply.code && reply.token) saveStorage('sessionStorage', SESSION_KEY, { code: reply.code, token: reply.token });
+  setRoomFinder(false);
+  codeInput.value = '';
+}
+
+function setRoomFinder(open) {
+  $('#public-rooms').hidden = !open;
+  $('#browse-rooms').setAttribute('aria-expanded', String(open));
+}
+
+async function refreshPublicRooms() {
+  if (!socket.connected || busy.has('browse')) return;
+  const count = $('#public-room-count');
+  const list = $('#public-room-list');
+  const status = $('#public-room-status');
+  list.replaceChildren();
+  setText(status, 'Looking for rooms…');
+  const reply = await perform('browse', 'lobbies:list', {});
+  count.hidden = !reply.ok;
+  if (!reply.ok) {
+    setText(status, reply.error);
+    return;
+  }
+  setText(count, `${reply.lobbies.length === 32 ? '32+' : reply.lobbies.length} open`);
+  setText(status, reply.lobbies.length ? '' : 'No public rooms have open seats.');
+  for (const lobby of reply.lobbies) {
+    const row = element('li');
+    const label = element('div');
+    const mode = lobby.mode === 'blitz' ? 'Blitz' : 'Classic';
+    label.append(element('strong', '', lobby.host), element('small', '', `${mode} · ${lobby.players}/${lobby.maxPlayers}`));
+    const join = element('button', 'pixel-button compact', 'Join');
+    join.type = 'button';
+    join.setAttribute('aria-label', `Join ${lobby.host}’s ${mode} room`);
+    join.addEventListener('click', () => {
+      $('#join-code').value = lobby.code;
+      enterRoom('join');
+    });
+    row.append(label, join);
+    list.append(row);
+  }
+}
+
+function bindLobbySettings() {
+  const fields = $('#room-settings-editor');
+  fields.addEventListener('input', ({ target }) => {
+    const editor = lobbyEditor;
+    if (!editor) return;
+    editor.revision++;
+    clearTimeout(editor.timer);
+    if (!editor.pending) setText($('#room-settings-status'), '');
+    renderLobby();
+    if (target.type === 'number') editor.timer = setTimeout(saveLobbySettings, 300);
+    else saveLobbySettings();
+  });
+  fields.addEventListener('change', ({ target }) => {
+    if (target.type === 'number') saveLobbySettings();
+  });
+}
+
+async function saveLobbySettings() {
+  const editor = lobbyEditor;
+  if (!editor) return false;
+  clearTimeout(editor.timer);
+  if (editor.pending) return editor.pending;
+  editor.pending = persistLobbySettings(editor);
+  try {
+    return await editor.pending;
+  } finally {
+    editor.pending = undefined;
+  }
+}
+
+async function persistLobbySettings(editor) {
+  const status = $('#room-settings-status');
+  while (lobbyEditor === editor && socket.connected && !busy.has('resume')) {
+    const error = lobbySettingsError();
+    if (error) {
+      setText(status, error);
+      return false;
+    }
+
+    const draft = roomSettingsDraft();
+    if (draft.mode === state.mode && Object.keys(draft.settings).every(key => draft.settings[key] === state.settings[key])) {
+      if (editor.revision !== editor.savedRevision) setText(status, 'Room settings saved.');
+      editor.savedRevision = editor.revision;
+      return true;
+    }
+
+    const { revision } = editor;
+    const socketId = socket.id;
+    setText(status, 'Saving room settings…');
+    const reply = await perform('settings', 'lobby:settings', draft);
+    if (lobbyEditor !== editor) return false;
+    if (!reply.ok && revision === editor.revision && !(reply.retryable && socket.id && socket.id !== socketId)) {
+      setText(status, reply.error);
+      return false;
+    }
+  }
+  return false;
+}
+
+async function startLobbyMatch() {
+  const editor = lobbyEditor;
+  if (state?.canStart && await saveLobbySettings() && lobbyEditor === editor) {
+    await roomOperation('start', 'lobby:start');
+  }
+}
+
+function lobbySettingsError() {
+  if (!$('#room-time').validity.valid) return 'Choose an answer time from 10 to 90 seconds.';
+  if (!$('#room-rounds').validity.valid) return 'Choose 1 to 15 rounds.';
+  if (Number($('#room-max').value) < state.players.length) return 'Allow at least as many players as there are occupied seats.';
+  return '';
+}
+
+function roomSettingsDraft() {
+  const mode = $('#room-settings-editor input[name="gameMode"]:checked').value;
+  const time = $('#room-time');
+  const rounds = $('#room-rounds');
+  return { mode, settings: {
+    answerSeconds: time.value ? time.valueAsNumber : MODE_DEFAULTS[mode].answerSeconds,
+    roundLimit: rounds.value ? rounds.valueAsNumber : MODE_DEFAULTS[mode].roundLimit,
+    maxPlayers: Number($('#room-max').value), visibility: $('#room-visibility').value,
+  } };
+}
+
+function clearLobbyEditor() {
+  clearTimeout(lobbyEditor?.timer);
+  lobbyEditor = undefined;
+}
+
+function renderLobbySettings(host) {
+  $('#lobby-setup').hidden = !host;
+  if (!host) {
+    clearLobbyEditor();
+    return '';
+  }
+
+  const { code, selfId, mode, settings, players } = state;
+  const editorKey = `${code}:${selfId}`;
+  if (lobbyEditor?.key !== editorKey) {
+    clearLobbyEditor();
+    lobbyEditor = { key: editorKey, revision: 0, savedRevision: 0 };
+  }
+  const { answerSeconds, roundLimit, maxPlayers, visibility } = settings;
+  const snapshotKey = [mode, answerSeconds, roundLimit, maxPlayers, visibility].join(':');
+  if (lobbyEditor.revision === lobbyEditor.savedRevision && lobbyEditor.snapshotKey !== snapshotKey) {
+    const defaults = MODE_DEFAULTS[mode];
+    $(`#room-settings-editor input[name="gameMode"][value="${mode}"]`).checked = true;
+    $('#room-time').value = answerSeconds === defaults.answerSeconds ? '' : answerSeconds;
+    $('#room-rounds').value = roundLimit === defaults.roundLimit ? '' : roundLimit ?? '';
+    $('#room-max').value = maxPlayers;
+    $('#room-visibility').value = visibility;
+    setText($('#room-settings-status'), 'Changes save automatically.');
+  }
+  lobbyEditor.snapshotKey = snapshotKey;
+
+  const draft = roomSettingsDraft();
+  const defaults = MODE_DEFAULTS[draft.mode];
+  $('#room-time').placeholder = defaults.answerSeconds;
+  $('#room-rounds').placeholder = defaults.roundLimit ?? 'No limit';
+  setText($('#room-visibility-help'), VISIBILITY_HELP[draft.settings.visibility]);
+  for (const option of $('#room-max').options) option.disabled = Number(option.value) < players.length;
+  $('#room-settings-fields').disabled = !socket.connected || busy.has('resume') || busy.has('start');
+  return lobbySettingsError();
+}
+
+function bindLobbyProfile() {
+  const form = $('#lobby-profile-form');
+  const nameInput = $('#lobby-player-name');
+  const error = $('#lobby-profile-error');
+  $('#customize-cowboy').addEventListener('click', () => {
+    if (!form.hidden) return closeCowboyEditor(true);
+    const self = selfPlayer();
+    if (!self) return;
+    nameInput.value = self.name;
+    draftAvatar = self.avatar;
+    selectAvatar(lobbyAvatarButtons, draftAvatar);
+    setText(error, '');
+    form.hidden = false;
+    $('#customize-cowboy').setAttribute('aria-expanded', 'true');
+    nameInput.focus();
+  });
+  $('#cancel-cowboy').addEventListener('click', () => closeCowboyEditor(true));
+  nameInput.addEventListener('input', () => setText(error, ''));
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (state?.phase !== 'lobby' || busy.has('profile') || busy.has('resume')) return;
+    const name = nameInput.value.trim();
+    if (!name) {
+      setText(error, 'Enter a username.');
+      nameInput.focus();
+      return;
+    }
+    const { code } = state;
+    const reply = await perform('profile', 'lobby:profile', { name, avatar: draftAvatar });
+    if (reply.ok) {
+      Object.assign(profile, reply.profile);
+      saveStorage('localStorage', PROFILE_KEY, profile);
+      $('#player-name').value = profile.name;
+    }
+    if (state?.code !== code || state.phase !== 'lobby') return;
+    const restoreFocus = form.contains(document.activeElement) || document.activeElement === document.body;
+    if (reply.ok) closeCowboyEditor(restoreFocus);
+    else {
+      setText(error, reply.error);
+      if (restoreFocus) nameInput.focus();
+    }
+  });
+}
+
+function closeCowboyEditor(focus = false) {
+  $('#lobby-profile-form').hidden = true;
+  const button = $('#customize-cowboy');
+  button.setAttribute('aria-expanded', 'false');
+  if (focus) button.focus();
 }
 
 function bindGameControls() {
@@ -161,23 +428,33 @@ function bindGameControls() {
   answerInput.addEventListener('input', clearAnswerError);
   $('#answer-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (state?.phase !== 'question' || selfPlayer()?.answered || busy.has('answer') || phaseClock.seconds === 0) return;
+    if (!canAnswer()) return;
     const answer = answerInput.value.trim();
+    const blitz = state.mode === 'blitz';
     if (!answer) {
-      showAnswerError('Enter an answer to lock it.');
+      showAnswerError(blitz ? 'Enter an answer to submit it.' : 'Enter an answer to lock it.');
       return;
     }
     const { code, round } = state;
     const reply = await perform('answer', 'match:answer', { answer, round });
-    if (reply.ok) return;
-    if (reply.errorCode !== 'invalid-answer') {
+    const sameQuestion = state?.phase === 'question' && state.code === code && state.round === round;
+    const sameAnswer = answerInput.value.trim() === answer;
+    if (reply.ok) {
+      if (blitz && sameQuestion && sameAnswer) {
+        answerInput.value = '';
+        clearAnswerError();
+        if (!document.querySelector('dialog[open]')
+          && [document.body, answerInput, $('#answer-button')].includes(document.activeElement)) {
+          answerInput.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    if (!blitz && reply.errorCode !== 'invalid-answer') {
       notify(reply.error);
       return;
     }
-    if (state?.phase === 'question' && state.code === code && state.round === round
-      && answerInput.value.trim() === answer) {
-      showAnswerError(reply.error);
-    }
+    if (sameQuestion && sameAnswer) showAnswerError(reply.error);
   });
   for (const button of actionButtons) {
     button.addEventListener('click', () => {
@@ -189,6 +466,44 @@ function bindGameControls() {
     if (!canChoose() || !selection.kind || (selection.kind === 'shoot' && !selection.targetId)) return;
     const reply = await perform('action', 'match:action', { ...selection, round: state.round });
     if (!reply.ok) notify(reply.error);
+  });
+}
+
+function bindChat() {
+  const input = $('#chat-input');
+  const error = $('#chat-error');
+  const form = $('#chat-form');
+  $('#chat-toggle').addEventListener('click', () => {
+    chatCollapsed = !chatCollapsed;
+    saveStorage('localStorage', 'last-shot-chat-hidden', chatCollapsed);
+    renderChat();
+    if (!chatCollapsed) $('#chat-log').scrollTop = $('#chat-log').scrollHeight;
+  });
+  input.addEventListener('input', () => {
+    input.removeAttribute('aria-invalid');
+    setText(error, '');
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!state || !socket.connected || busy.has('chat') || busy.has('resume')) return;
+    const { code } = state;
+    const text = input.value.trim();
+    if (!text || [...text].length > 200) {
+      input.setAttribute('aria-invalid', 'true');
+      setText(error, text ? 'Keep your message to 200 characters.' : 'Enter a message to send.');
+      input.focus();
+      return;
+    }
+    const reply = await perform('chat', 'chat:send', { text });
+    if (state?.code !== code || input.value.trim() !== text) return;
+    if (reply.ok) input.value = '';
+    else {
+      input.setAttribute('aria-invalid', 'true');
+      setText(error, reply.error);
+    }
+    if (!document.querySelector('dialog[open]') && (form.contains(document.activeElement) || document.activeElement === document.body)) {
+      input.focus({ preventScroll: true });
+    }
   });
 }
 
@@ -216,9 +531,14 @@ function bindSocket() {
   socket.on('connect', async () => {
     render();
     const saved = readStorage('sessionStorage', SESSION_KEY);
-    if (!saved?.code || !saved?.token) return;
+    if (!saved?.code || !saved?.token) {
+      refreshPublicRooms();
+      return;
+    }
     const reply = await perform('resume', 'room:resume', { code: saved.code, token: saved.token });
-    if (!reply.ok && !reply.retryable) {
+    if (reply.ok && lobbyEditor && lobbyEditor.revision !== lobbyEditor.savedRevision) {
+      saveLobbySettings();
+    } else if (!reply.ok && !reply.retryable) {
       clearRoom();
       notify(reply.error);
     }
@@ -231,7 +551,7 @@ function bindSocket() {
   socket.on('state', (snapshot) => {
     if (!snapshot) return clearRoom();
     const previous = state;
-    const phaseChanged = previous?.phase !== snapshot.phase || previous?.round !== snapshot.round;
+    const phaseChanged = previous?.phase !== snapshot.phase || previous?.round !== snapshot.round || previous?.code !== snapshot.code;
     if (previous?.round !== snapshot.round || previous?.code !== snapshot.code
       || snapshot.phase === 'lobby' || (snapshot.phase === 'question' && phaseChanged)) {
       selection = { kind: null, targetId: null };
@@ -247,12 +567,15 @@ function bindSocket() {
     };
     if (snapshot.phase === 'question' && phaseChanged) audio.play('bell');
     render();
-    // Each live row gets a cue. A reconnect can restore several rows at once.
     const previousReveal = previous?.answerReveal;
     const currentReveal = snapshot.answerReveal;
-    if (!phaseChanged && previousReveal && currentReveal
-      && currentReveal.entries.length === previousReveal.entries.length + 1) {
-      audio.play('answer-reveal');
+    if (!phaseChanged && previousReveal && currentReveal) {
+      if (currentReveal.windingUp && !previousReveal.windingUp) {
+        audio.play('answer-windup');
+        setText($('#phase-announcement'), 'First place up next.');
+      } else if (currentReveal.entries.length === previousReveal.entries.length + 1) {
+        audio.play('answer-reveal');
+      }
     }
     renderClock();
     if (phaseChanged) {
@@ -262,8 +585,16 @@ function bindSocket() {
         announcement = snapshot.round === 1 ? 'Get ready. The match is starting.' : `Get ready for round ${snapshot.round}.`;
       } else if (snapshot.phase === 'question-intro') {
         announcement = snapshot.question.prompt;
+      } else if (snapshot.mode === 'blitz' && snapshot.phase === 'question' && self?.alive) {
+        announcement = 'Blitz is open. Submit as many answers as you can.';
+        if (matchMedia('(pointer: fine)').matches && !document.querySelector('dialog[open]')
+          && !busy.has('chat') && !$('#room-chat').contains(document.activeElement)) {
+          $('#answer-input').focus({ preventScroll: true });
+        }
+      } else if (snapshot.mode === 'blitz' && snapshot.phase === 'summary') {
+        announcement = 'Round complete. Check the standings.';
       } else if (snapshot.phase === 'reveal') {
-        announcement = 'Revealing answers one at a time.';
+        announcement = snapshot.answerReveal?.total === 0 ? 'No accepted answers this round.' : 'Revealing answers one at a time.';
       } else if (snapshot.phase === 'move-intro' && self?.alive) {
         announcement = 'Make your move. Actions open in three seconds.';
       } else if (snapshot.phase === 'decision' && self?.alive && !self.decided) {
@@ -283,20 +614,81 @@ function render() {
   if (screenChanged) {
     for (const [name, screen] of Object.entries(screens)) screen.hidden = name !== nextScreen;
     visibleScreen = nextScreen;
+    if (nextScreen !== 'lobby') {
+      clearLobbyEditor();
+      closeCowboyEditor();
+    }
   }
-  for (const button of $('#play-form').querySelectorAll('button[type="submit"]')) button.disabled = !socket.connected || busy.has('enter') || busy.has('resume');
+  const entryDisabled = !socket.connected || busy.has('enter') || busy.has('resume');
+  $('#create-room').disabled = entryDisabled;
+  $('#join-room').disabled = entryDisabled;
+  $('#browse-rooms').disabled = entryDisabled;
   if (nextScreen === 'menu') renderMenu();
   if (nextScreen === 'lobby') renderLobby();
   if (nextScreen === 'game') renderGame();
   if (nextScreen === 'end') renderEnd();
-  if (screenChanged && nextScreen === 'end') $('#end-title').focus({ preventScroll: true });
-  if (screenChanged && nextScreen === 'lobby' && !$('#play-dialog').open) $('#lobby-title').focus({ preventScroll: true });
+  $('#rarity-board').hidden = nextScreen !== 'game';
+  if (nextScreen === 'game') {
+    setText($('#bounty-note'), state.mode === 'blitz'
+      ? 'Base points. Matching answers split them.' : 'Base points before matches and round rules.');
+    renderStandings();
+  }
+  renderChat();
+  if (screenChanged && !$('#room-chat').contains(document.activeElement)) {
+    if (nextScreen === 'end') $('#end-title').focus({ preventScroll: true });
+    if (nextScreen === 'lobby') $('#lobby-title').focus({ preventScroll: true });
+  }
+}
+
+function renderChat() {
+  const panel = $('#room-chat');
+  const code = state?.code ?? null;
+  const changedRooms = chatRoomCode !== code;
+  panel.hidden = !code;
+  panel.closest('.shell').classList.toggle('in-room', Boolean(code));
+  panel.closest('.shell').classList.toggle('chat-closed', chatCollapsed);
+  $('#chat-content').hidden = chatCollapsed;
+  const toggle = $('#chat-toggle');
+  toggle.setAttribute('aria-expanded', String(!chatCollapsed));
+  toggle.setAttribute('aria-label', chatCollapsed ? 'Show chat' : 'Hide chat');
+  setText(toggle, chatCollapsed ? 'Show' : 'Hide');
+  const list = $('#chat-messages');
+  if (changedRooms) {
+    chatRoomCode = code;
+    renderedChatId = 0;
+    list.replaceChildren();
+    $('#chat-input').value = '';
+    $('#chat-input').removeAttribute('aria-invalid');
+    setText($('#chat-error'), '');
+  }
+  if (!code) return;
+  $('#chat-send').disabled = !socket.connected || busy.has('chat') || busy.has('resume');
+  const messages = state.chat ?? [];
+  $('#chat-empty').hidden = messages.length > 0;
+  const latestId = messages.at(-1)?.id ?? 0;
+  if (latestId === renderedChatId) return;
+
+  const feed = $('#chat-log');
+  const nearBottom = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 24;
+  const oldestRetainedId = messages[0]?.id ?? Infinity;
+  while (list.firstElementChild && Number(list.firstElementChild.dataset.messageId) < oldestRetainedId) {
+    list.firstElementChild.remove();
+  }
+  for (const message of messages.filter(({ id }) => id > renderedChatId)) {
+    const own = message.playerId === state.selfId;
+    const row = element('li', own ? 'chat-message own-message' : 'chat-message');
+    row.dataset.messageId = message.id;
+    row.append(element('strong', 'chat-name', own ? 'You' : message.name), element('span', '', message.text));
+    list.append(row);
+  }
+  renderedChatId = latestId;
+  if (changedRooms || nearBottom) feed.scrollTop = feed.scrollHeight;
 }
 
 function renderMenu() {
   if (canvas.parentElement !== $('#menu-stage')) $('#menu-stage').prepend(canvas);
   renderer.setView({ mode: 'menu', avatar: profile.avatar });
-  for (const [avatar, button] of avatarButtons) button.setAttribute('aria-pressed', String(avatar === profile.avatar));
+  selectAvatar(avatarButtons, profile.avatar);
 }
 
 function renderConnection() {
@@ -312,7 +704,13 @@ function renderLobby() {
   const roster = [...state.players].sort(bySeat);
   const present = roster.filter((player) => player.connected || player.bot).length;
   setText($('#room-code'), state.code);
-  setText($('#room-count'), `${present}/6`);
+  const { maxPlayers, visibility, answerSeconds, roundLimit } = state.settings;
+  setText($('#room-count'), `${roster.length}/${maxPlayers}`);
+  $('#copy-code').disabled = visibility === 'locked';
+  const mode = state.mode === 'blitz' ? 'Blitz' : 'Classic';
+  const rounds = roundLimit ? `${roundLimit} ${roundLimit === 1 ? 'round' : 'rounds'}` : 'Last cowboy standing';
+  setText($('#lobby-rules'), `${mode} · ${rounds} · ${answerSeconds}s to answer · ${VISIBILITY_LABELS[visibility]}`);
+  const settingsError = renderLobbySettings(host);
   const rows = roster.map((player) => {
     const row = element('li', 'roster-row');
     const identity = element('div');
@@ -330,19 +728,28 @@ function renderLobby() {
   setText(ready, self?.ready ? 'Unready' : 'Ready Up');
   const start = $('#start-button');
   start.hidden = !host;
-  start.disabled = !socket.connected || !state.canStart || busy.has('start');
+  start.disabled = !socket.connected || !state.canStart || busy.has('start') || busy.has('profile') || Boolean(settingsError);
   const bot = $('#bot-button');
   bot.hidden = !host;
-  bot.disabled = !socket.connected || roster.length >= 6 || busy.has('bot');
-  const hint = host
-    ? present < 2 ? 'Invite a friend or add a practice bot.' : self?.ready ? 'Your room is ready to start.' : 'Ready up to start the game.'
-    : 'The host starts the game.';
+  bot.disabled = !socket.connected || roster.length >= maxPlayers || busy.has('bot');
+  const profileDisabled = !socket.connected || !self || busy.has('profile') || busy.has('resume');
+  $('#customize-cowboy').disabled = profileDisabled;
+  $('#lobby-profile-fields').disabled = profileDisabled;
+  let hint = 'The host starts the game.';
+  if (host) {
+    hint = 'Ready up to start the game.';
+    if (present < 2) hint = visibility === 'locked' ? 'Add a practice bot to play.' : 'Invite a friend or add a practice bot.';
+    else if (state.canStart) hint = 'Your room is ready to start.';
+    if (settingsError) hint = settingsError;
+  }
   setText($('#lobby-status'), hint);
 }
 
 function renderGame() {
   const self = selfPlayer();
+  const blitz = state.mode === 'blitz';
   const gameStage = $('#game-stage');
+  const gameConsole = $('#game-console');
   const cueMode = STAGE_CUE_MODES[state.phase];
   const revealing = Boolean(state.answerReveal);
   const move = state.moveReveal?.entries.at(-1);
@@ -355,14 +762,16 @@ function renderGame() {
     resolution: state.resolution, moveReveal: state.moveReveal,
     winnerId: state.winnerId, round: state.round, canTarget,
   });
-  setText($('#round-label'), `Round ${state.round}`);
+  const roundLimit = state.settings?.roundLimit;
+  setText($('#round-label'), blitz ? `Blitz · ${state.round}/${state.blitz.maxRounds}`
+    : `Round ${state.round}${roundLimit ? `/${roundLimit}` : ''}`);
   setText($('#phase-label'), PHASE_NAMES[state.phase] ?? '');
   const heading = $('#question-text');
   setText(heading, state.question?.prompt ?? 'The standoff');
   heading.classList.toggle('question-in-arena', state.phase === 'question-intro');
   heading.classList.toggle('question-in-transfer', state.phase === 'question-transfer');
-  $('#event-strip').hidden = !state.event;
-  if (state.event) {
+  $('#event-strip').hidden = blitz || !state.event;
+  if (!$('#event-strip').hidden) {
     setText($('#event-name'), state.event.name);
     setText($('#event-detail'), state.event.description);
   }
@@ -372,18 +781,36 @@ function renderGame() {
   $('#arena-hud').hidden = revealing;
   if (!revealing) renderHud(move);
   renderAnswerReveal(state.answerReveal);
-  const questionOpen = state.phase === 'question' && self?.alive && !self.answered;
+  const questionOpen = state.phase === 'question' && self?.alive && (blitz || !self.answered);
   const decisionOpen = state.phase === 'decision' && self?.alive && !self.decided;
   renderStageCue(cueMode);
   renderQuestionTransfer(heading);
-  $('#game-console').hidden = Boolean(cueMode) || revealing;
+  gameConsole.hidden = Boolean(cueMode) || revealing;
   $('#answer-form').hidden = !questionOpen;
-  $('#answer-button').disabled = !socket.connected || busy.has('answer') || phaseClock.seconds === 0;
+  setText($('#answer-button'), blitz ? 'Submit' : 'Lock Answer');
+  const input = $('#answer-input');
+  input.placeholder = blitz ? 'Type a word or phrase…' : 'Type your answer…';
+  input.enterKeyHint = blitz ? 'send' : '';
+  input.setAttribute('aria-describedby', blitz ? 'blitz-jinx-hint answer-error' : 'answer-error');
+  $('#answer-button').disabled = !canAnswer();
+  renderBlitzEntry(blitz && questionOpen);
   $('#decision-panel').hidden = !decisionOpen;
   if (decisionOpen) renderDecision(self);
   $('#phase-wait').hidden = questionOpen || decisionOpen;
-  if (!cueMode && !revealing && !questionOpen && !decisionOpen) renderPhaseMessage(self, move);
-  renderRecap();
+  if (!cueMode && !revealing && !$('#phase-wait').hidden) renderPhaseMessage(self, move);
+}
+
+function renderBlitzEntry(visible) {
+  const panel = $('#blitz-entry');
+  panel.hidden = !visible;
+  if (!visible) return;
+  const answers = state.blitz.ownAnswers;
+  const list = $('#blitz-words');
+  setText($('#blitz-word-count'), `${answers.length} ${answers.length === 1 ? 'answer' : 'answers'} submitted`);
+  list.hidden = !answers.length;
+  if (list.children.length === answers.length && Array.from(list.children).every((word, index) => word.textContent === answers[index])) return;
+  list.replaceChildren(...answers.map((answer) => element('li', '', answer)));
+  list.scrollTop = list.scrollHeight;
 }
 
 function renderStageCue(mode) {
@@ -443,11 +870,32 @@ function renderAnswerReveal(reveal) {
   }
 
   const { entries, total } = reveal;
+  const blitz = state.mode === 'blitz';
+  const revealId = `${state.code}:${state.round}:${state.phaseStartedAt}`;
+  if (list.dataset.revealId !== revealId) {
+    list.dataset.revealId = revealId;
+    list.replaceChildren();
+  }
   panel.hidden = false;
+  panel.classList.toggle('winding-up', Boolean(reveal.windingUp));
+  list.hidden = total === 0;
+  $('#answer-reveal-empty').hidden = total !== 0;
   list.style.setProperty('--reveal-rows', total);
-  setText($('#answer-reveal-order'), state.event?.id === 'blind-draw' ? 'Most unique first' : 'Highest points first');
-  setText($('#answer-reveal-progress'), `${entries.length} / ${total}`);
+  const order = {
+    'blind-draw': 'Most unique first',
+    'follow-the-herd': 'Highest points first · Common and matching answers get a boost',
+  };
+  setText($('#answer-reveal-title'), blitz ? 'Top 3 Answers' : 'Answer leaderboard');
+  const orderText = order[state.event?.id] ?? 'Highest points first';
+  setText($('#answer-reveal-order'), reveal.windingUp ? 'First place up next' : blitz ? 'Ranked by points per player' : orderText);
+  const progress = $('#answer-reveal-progress');
+  progress.hidden = total === 0;
+  setText(progress, `${entries.length} / ${total}`);
   for (const entry of entries.slice(list.childElementCount)) {
+    if (blitz) {
+      list.prepend(blitzRevealRow(entry));
+      continue;
+    }
     const player = state.players.find(candidate => candidate.id === entry.id);
     const row = element('li', 'reveal-entry');
     row.dataset.rating = entry.rating;
@@ -470,6 +918,24 @@ function renderAnswerReveal(reveal) {
   }
 }
 
+function blitzRevealRow(entry) {
+  const row = element('li', 'reveal-entry blitz-reveal-entry');
+  const rank = element('strong', 'reveal-rank', `#${entry.rank}`);
+  const players = entry.playerIds.map((id) => state.players.find((player) => player.id === id)?.name).filter(Boolean);
+  const names = element('span', 'reveal-name', players.join(', '));
+  names.title = names.textContent;
+  const match = entry.matchCount === 1 ? 'Unique' : `Jinx · ${entry.matchCount} players`;
+  const title = element('div');
+  title.append(names, element('strong', 'reveal-answer', entry.answer));
+  const meta = element('div', 'reveal-meta');
+  meta.append(
+    element('strong', 'reveal-power', `${entry.points} pts`),
+    element('span', 'reveal-match', match),
+  );
+  row.append(rank, title, meta);
+  return row;
+}
+
 function renderHud(move) {
   const list = $('#arena-hud');
   const players = [...state.players].sort(bySeat);
@@ -481,6 +947,7 @@ function renderHud(move) {
     hudNodes.delete(id);
   }
   const targetable = canChoose() && selection.kind === 'shoot';
+  const blitz = state.mode === 'blitz';
   const reveal = state.moveReveal;
   const played = reveal?.entries.slice(0, shownMoveAt === reveal.revealedAt ? undefined : -1) ?? [];
   const healthByPlayer = new Map(played.filter(entry => Number.isFinite(entry.healthAfter))
@@ -525,17 +992,24 @@ function renderHud(move) {
       button.removeAttribute('aria-pressed');
       button.removeAttribute('aria-label');
     }
-    button.title = `${player.name}${isSelf ? ' (you)' : ''}${player.alive ? ` · ${player.health} HP` : ' · Eliminated'}`;
-    setText(name, isSelf ? `${player.name} (you)` : player.name);
-    hp.hidden = !player.alive;
-    updateHealth(member, healthByPlayer.get(player.id) ?? player.health);
+    const label = isSelf ? `${player.name} (you)` : player.name;
+    button.title = `${label}${blitz ? '' : player.alive ? ` · ${player.health} HP` : ' · Eliminated'}`;
+    setText(name, label);
+    hp.hidden = blitz || !player.alive;
+    if (!blitz) updateHealth(member, healthByPlayer.get(player.id) ?? player.health);
     const hasRevealed = Object.hasOwn(player, 'answer');
-    const roundStatus = !player.alive ? '' : !player.connected && !player.bot ? 'Offline' : state.phase === 'question' ? player.answered ? 'Submitted' : 'Answering' : state.phase === 'decision' && !hasRevealed ? player.decided ? 'Locked' : 'Choosing' : '';
+    let roundStatus = '';
+    if (player.alive) {
+      if (!player.connected && !player.bot) roundStatus = 'Offline';
+      else if (state.phase === 'question') roundStatus = !blitz && player.answered ? 'Submitted' : 'Answering';
+      else if (state.phase === 'decision' && !hasRevealed) roundStatus = player.decided ? 'Locked' : 'Choosing';
+    }
     const answerText = typeof player.answer === 'string' && player.answer ? player.answer : hasRevealed ? 'No answer' : roundStatus;
-    extra.hidden = !answerText;
+    extra.hidden = !answerText && !blitz;
     setText(answer, answerText);
     answer.title = answerText;
-    setText(power, typeof player.power === 'number' ? `${player.power} PP` : '');
+    const score = blitz ? `${player.blitzPoints} pts` : typeof player.power === 'number' ? `${player.power} PP` : '';
+    setText(power, score);
   });
 }
 
@@ -592,7 +1066,7 @@ function renderPhaseMessage(self, move) {
   else if (state.phase === 'summary') message = 'Round complete.';
   else if (self && !self.alive) {
     icon = 'skull';
-    message = 'You’re spectating the standoff.';
+    message = state.mode === 'blitz' ? 'You’re spectating Blitz.' : 'You’re spectating the standoff.';
   } else if (state.phase === 'question') message = 'Answer locked. Waiting for the other cowboys…';
   else message = 'Action locked. Waiting for the other cowboys…';
   const image = $('#phase-icon');
@@ -600,37 +1074,118 @@ function renderPhaseMessage(self, move) {
   setText($('#phase-message'), message);
 }
 
-function renderRecap() {
-  const list = $('#round-recap');
-  list.hidden = state.phase !== 'summary' || !state.resolution;
-  if (list.hidden) return;
-  const fragments = state.resolution.players.map((result) => {
-    const player = state.players.find((candidate) => candidate.id === result.id);
-    const details = [];
-    if (result.healed) details.push(`+${result.healed} HP`);
-    if (result.blocked) details.push(`${result.blocked} blocked`);
-    if (result.damage) details.push(`${result.damage} damage taken`);
-    if (result.storm) details.push(`${result.storm} standoff damage`);
-    if (result.eliminated) details.push('eliminated');
-    return details.length ? element('li', '', `${player?.name ?? 'Cowboy'} · ${details.join(' · ')}`) : null;
-  }).filter(Boolean);
-  if (!fragments.length) fragments.push(element('li', '', 'No HP changed this round.'));
-  list.replaceChildren(...fragments);
+function renderStandings() {
+  const blitz = state.mode === 'blitz';
+  const score = player => blitz ? player.blitzPoints : player.health;
+  const compare = (a, b) => Number(b.alive) - Number(a.alive) || score(b) - score(a);
+  const players = [...state.players].sort((a, b) => compare(a, b) || bySeat(a, b));
+  let place = 1;
+  const rows = players.map((player, index) => {
+    if (index && compare(players[index - 1], player)) place = index + 1;
+    const row = element('li', player.alive && place === 1 ? 'standing-leader' : '');
+    row.append(
+      element('span', 'standing-place', player.alive ? `#${place}` : 'Out'),
+      element('span', 'standing-name', player.name),
+      element('strong', 'standing-score', `${score(player)} ${blitz ? 'pts' : 'HP'}`),
+    );
+    return row;
+  });
+  $('#standings-list').replaceChildren(...rows);
+}
+
+function renderBlitzResults(results) {
+  const panel = $('#blitz-final-recap');
+  const rounds = $('#blitz-rounds');
+  panel.hidden = !results?.length;
+  if (panel.hidden) {
+    renderedBlitzResults.delete(panel);
+    if (rounds.childElementCount) rounds.replaceChildren();
+    return;
+  }
+  const resultsId = `${state.code}:${state.round}:${state.phaseStartedAt}`;
+  if (renderedBlitzResults.get(panel) === resultsId) return;
+
+  rounds.replaceChildren(...results.map(({ round, players }) => {
+    const details = element('details', 'blitz-round');
+    details.open = results.length === 1;
+    const list = element('ul', 'blitz-scores');
+    list.setAttribute('role', 'list');
+    list.append(...[...players].sort((a, b) => b.points - a.points).map(blitzScoreRow));
+    details.append(element('summary', '', `Round ${round}`), list);
+    return details;
+  }));
+  renderedBlitzResults.set(panel, resultsId);
+}
+
+function blitzScoreRow(result) {
+  const player = state.players.find(candidate => candidate.id === result.id);
+  const own = result.id === state.selfId;
+  const row = element('li');
+  const details = element('details');
+  details.open = own;
+  const summary = element('summary');
+  const heading = element('span', 'blitz-score-heading');
+  heading.append(
+    avatarImage(player?.avatar, 28),
+    element('strong', 'blitz-scorer', `${player?.name ?? 'Cowboy'}${own ? ' (you)' : ''}`),
+    element('strong', 'blitz-points', `+${result.points} pts`),
+  );
+  summary.append(heading);
+  details.append(summary);
+  if (result.answers.length) {
+    const words = element('ul', 'blitz-scored-words');
+    words.setAttribute('role', 'list');
+    for (const answer of result.answers) {
+      const item = element('li');
+      item.append(
+        element('span', '', answer.text),
+        element('strong', answer.jinxed ? 'blitz-split' : 'blitz-points', answer.jinxed ? `Jinx · +${answer.points} pts` : `+${answer.points} pts`),
+      );
+      words.append(item);
+    }
+    details.append(words);
+  } else {
+    details.append(element('p', 'blitz-no-words', 'No answers entered.'));
+  }
+  row.append(details);
+  return row;
 }
 
 function renderEnd() {
   const winner = state.players.find((player) => player.id === state.winnerId);
+  const blitz = state.mode === 'blitz';
   if (canvas.parentElement !== $('#end-stage')) $('#end-stage').prepend(canvas);
   renderer.setView({ mode: 'end', players: state.players, selfId: state.selfId, phase: state.phase, resolution: state.resolution, winnerId: state.winnerId, round: state.round });
   setText($('#end-title'), winner ? `${winner.name} wins!` : 'It’s a Draw');
-  setText($('#end-detail'), winner ? 'Last cowboy standing' : 'No cowboy survived the final standoff.');
+  let detail = winner ? 'Last cowboy standing' : 'No cowboy survived the final standoff.';
+  const survivors = state.players.filter(player => player.alive).length;
+  if (!blitz && survivors > 1) detail = winner ? `${winner.health} HP at the round limit` : 'Tied on HP at the round limit.';
+  if (blitz) {
+    detail = winner ? `${winner.blitzPoints} Blitz points` : 'Tied on Blitz points.';
+  }
+  setText($('#end-detail'), detail);
+  const headings = $('#results-head');
+  const mode = blitz ? 'blitz' : 'classic';
+  if (headings.dataset.mode !== mode) {
+    const names = blitz
+      ? ['Rank', 'Cowboy', 'Points', 'Jinxes', 'Unique answers']
+      : ['Rank', 'Cowboy', 'Damage dealt', 'Damage blocked', 'HP restored', 'Unique answers'];
+    headings.replaceChildren(...names.map((name) => {
+      const header = element('th', '', name);
+      header.scope = 'col';
+      return header;
+    }));
+    headings.dataset.mode = mode;
+  }
   const rankings = state.rankings.map((ranking) => {
     const row = element('tr');
     const cowboy = element('td');
     const identity = element('span', 'rank-cowboy');
     identity.append(avatarImage(ranking.avatar, 30), element('span', '', ranking.name));
     cowboy.append(identity);
-    const stats = ['damage', 'blocked', 'healed', 'uniqueAnswers'].map((key) => element('td', '', String(ranking.stats[key])));
+    const { blitzPoints, jinxes, uniqueAnswers, damage, blocked, healed } = ranking.stats;
+    const values = blitz ? [blitzPoints, jinxes, uniqueAnswers] : [damage, blocked, healed, uniqueAnswers];
+    const stats = values.map((value) => element('td', '', String(value)));
     row.append(element('td', '', String(ranking.place)), cowboy, ...stats);
     return row;
   });
@@ -638,6 +1193,7 @@ function renderEnd() {
   const highest = Math.max(0, ...state.rankings.map((ranking) => ranking.stats.uniqueAnswers));
   const names = state.rankings.filter((ranking) => ranking.stats.uniqueAnswers === highest).map((ranking) => ranking.name);
   setText($('#unique-award'), highest ? `Most unique answers · ${new Intl.ListFormat('en').format(names)} (${highest})` : '');
+  renderBlitzResults(blitz ? state.blitz.roundResults : null);
   const voted = state.rematchVotes.includes(state.selfId);
   const rematch = $('#rematch-button');
   rematch.disabled = voted || !state.canRematch || !socket.connected || busy.has('rematch');
@@ -668,6 +1224,12 @@ function renderClock() {
     if (state.phase === 'question') $('#answer-button').disabled = true;
     if (state.phase === 'decision') renderGame();
   }
+}
+
+function canAnswer() {
+  const self = selfPlayer();
+  return state?.phase === 'question' && self?.alive && (state.mode === 'blitz' || !self.answered)
+    && socket.connected && !busy.has('answer') && phaseClock.seconds !== 0;
 }
 
 function canChoose() {
@@ -704,9 +1266,12 @@ async function leaveRoom(dialog) {
 }
 
 function clearRoom() {
+  const wasInRoom = Boolean(state);
   saveStorage('sessionStorage', SESSION_KEY, null);
   state = null;
   render();
+  if (wasInRoom) $('#main-title').focus();
+  refreshPublicRooms();
 }
 
 async function roomOperation(key, event, payload = {}) {
@@ -732,17 +1297,19 @@ async function perform(key, event, payload) {
   }
 }
 
-async function copyCode() {
+async function copyInvite() {
   if (!state) return;
+  const invite = new URL(location.pathname, location.origin);
+  invite.searchParams.set('room', state.code);
   if (typeof navigator.clipboard?.writeText === 'function') {
     try {
-      await navigator.clipboard.writeText(state.code);
-      notify('Room code copied.');
+      await navigator.clipboard.writeText(invite.href);
+      notify('Invite link copied.');
       return;
     } catch { /* LAN connections can use a selected text field instead. */ }
   }
   const input = element('textarea');
-  input.value = state.code;
+  input.value = invite.href;
   input.setAttribute('readonly', '');
   input.className = 'visually-hidden';
   document.body.append(input);
@@ -751,7 +1318,7 @@ async function copyCode() {
   try { copied = document.execCommand('copy'); } catch { /* Manual copy remains available. */ }
   input.remove();
   $('#copy-code').focus();
-  if (copied) notify('Room code copied.');
+  if (copied) notify('Invite link copied.');
   else {
     const range = document.createRange();
     range.selectNodeContents($('#room-code'));
