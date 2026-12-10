@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { normalizeAnswer, Question } from '../src/classes/Question.js';
+import { QuestionManager } from '../src/classes/QuestionManager.js';
 import { editDistance, impliedWords, PartialMatcher, wordsMatch } from '../src/classes/partialMatch.js';
 
 const database = JSON.parse(readFileSync(new URL('../src/data/questions.json', import.meta.url)));
@@ -39,12 +40,15 @@ test('the sandwich prompt accepts peanu butter as Peanut butter sandwich', () =>
   assert.equal(sandwiches.match('turky')?.answer, 'Turkey sandwich');
   assert.equal(sandwiches.match('chicken')?.answer, 'Chicken sandwich');
   assert.equal(sandwiches.match('fried chicken')?.answer, 'Fried chicken sandwich');
-  assert.equal(sandwiches.match('corned')?.answer, 'Corned beef sandwich');
+  assert.equal(sandwiches.match('pimiento')?.answer, 'Pimiento cheese sandwich');
 });
 
 test('resolveSubmission reports the canonical answer for a partial match', () => {
   const resolved = sandwiches.resolveSubmission('peanu butter');
   assert.equal(resolved.choice.answer, 'Peanut butter sandwich');
+  assert.equal(resolved.submission, 'Peanut butter sandwich');
+  assert.equal(resolved.corrected, true);
+  assert.deepEqual(sandwiches.resolve('Ham sandwich'), { choice: sandwiches.match('ham'), corrected: false });
 });
 
 test('partial matches never guess between different answers', () => {
@@ -89,4 +93,15 @@ test('other prompts imply their own category words', () => {
   assert.equal(fruit.match('dragon')?.answer, 'Dragon fruit');
   assert.equal(fruit.match('pasion')?.answer, 'Passion fruit');
   assert.equal(fruit.match('fruit'), null);
+});
+
+test('in the real bank, a common word is not partial-matched into a longer answer', () => {
+  const manager = new QuestionManager(database, () => 0.5);
+  const questions = new Map(Array.from(database, () => manager.next()).map(question => [question.id, question]));
+  const bankSandwiches = questions.get('sandwiches');
+  assert.equal(bankSandwiches.match('grilled'), null, 'a real English word');
+  assert.equal(bankSandwiches.match('peanut butter')?.answer, 'Peanut butter sandwich', 'an exact match once the category word is dropped');
+  assert.equal(bankSandwiches.match('peanu butter')?.answer, 'Peanut butter sandwich');
+  assert.equal(bankSandwiches.match('chicken')?.answer, 'Chicken sandwich');
+  assert.equal(questions.get('fruit').match('dragon')?.answer, 'Dragon fruit');
 });
