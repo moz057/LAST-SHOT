@@ -15,6 +15,8 @@ function defaultRoundLimit(mode) {
   return mode === 'blitz' ? BLITZ_RULES.maxRounds : null;
 }
 
+export const DAMAGE_MULTIPLIERS = Object.freeze([0.5, 1, 1.5, 2]);
+
 function validateSettingsObject(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Invalid room settings.');
 }
@@ -23,7 +25,7 @@ function roomSettings(mode, settings = {}) {
   if (mode !== 'classic' && mode !== 'blitz') throw new Error('Choose Classic or Blitz.');
   validateSettingsObject(settings);
   const { answerSeconds, maxPlayers = 6, roundLimit = defaultRoundLimit(mode),
-    visibility = 'private' } = settings;
+    visibility = 'private', damageMultiplier = 1 } = settings;
   if (answerSeconds !== undefined && (!Number.isInteger(answerSeconds) || answerSeconds < 10 || answerSeconds > 90)) {
     throw new Error('Choose an answer time from 10 to 90 seconds.');
   }
@@ -33,7 +35,8 @@ function roomSettings(mode, settings = {}) {
     throw new Error('Choose 1 to 15 rounds.');
   }
   if (!['private', 'public', 'locked'].includes(visibility)) throw new Error('Choose Code Only, Public, or Locked.');
-  return Object.freeze({ answerSeconds, maxPlayers, roundLimit, visibility });
+  if (!DAMAGE_MULTIPLIERS.includes(damageMultiplier)) throw new Error('Choose a damage modifier of 0.5×, 1×, 1.5× or 2×.');
+  return Object.freeze({ answerSeconds, maxPlayers, roundLimit, visibility, damageMultiplier });
 }
 
 export class Room {
@@ -234,9 +237,10 @@ export class Room {
     this.#game?.dispose();
     this.#rematchVotes.clear();
     const Match = this.#mode === 'blitz' ? BlitzGame : Game;
-    const { answerSeconds, roundLimit } = this.#settings;
+    const { answerSeconds, roundLimit, damageMultiplier } = this.#settings;
     this.#game = new Match(this.#available(), new QuestionManager(this.#questions, this.#gameOptions.random), {
       ...this.#gameOptions, maxRounds: roundLimit,
+      ...(this.#mode === 'classic' && { damageMultiplier }),
       times: { ...this.#gameOptions.times, ...(answerSeconds !== undefined && { question: answerSeconds * 1000 }) },
       onChange: playerId => this.#notify(playerId),
     });

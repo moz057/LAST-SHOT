@@ -14,9 +14,9 @@ const NUMBER_RISE = 650;
 const HIT_SHAKE = [4, -4, 3, -2, 1];
 const COVER_READY = 315;
 const moveClips = {
-  shoot: { duration: FIRE + BULLET_FLIGHT, still: 210, soundAt: FIRE },
-  drink: { duration: 720, still: 280, soundAt: 95 },
-  cover: { duration: COVER_READY, still: COVER_READY, soundAt: 220 },
+  shoot: { duration: FIRE + BULLET_FLIGHT, soundAt: FIRE },
+  drink: { duration: 720, soundAt: 95 },
+  cover: { duration: COVER_READY, soundAt: 220 },
 };
 const gold = '#ffe397';
 const dark = '#3e2930';
@@ -124,14 +124,17 @@ export class GameRenderer {
     if (!this.#images.town || this.#canvas.getClientRects().length === 0) return;
     const ctx = this.#context;
     const { mode, round } = this.#view;
+    // Reduce motion (e.g. Windows "Animation effects" off) only calms the jarring extras:
+    // screen shake, impact bursts and confetti. Characters, the bullet and the scenery
+    // still animate, because they carry the game's information.
     const reduced = this.#view.reducedMotion ?? this.#motion.matches;
     const scene = mode === 'game' && this.#resolution?.round === round ? this.#resolution : null;
     const elapsed = scene ? Math.max(0, now - scene.start) : Infinity;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.#images.town, 0, 0);
     ctx.save();
-    this.#atmosphere(reduced ? 0 : now);
-    if (mode === 'menu') this.#menu(now, reduced);
+    this.#atmosphere(now);
+    if (mode === 'menu') this.#menu(now);
     if (mode === 'game') this.#arena(now, scene, elapsed, reduced);
     if (mode === 'end') this.#end(now, reduced);
     ctx.restore();
@@ -166,7 +169,7 @@ export class GameRenderer {
     }
   }
 
-  #menu(now, reduced) {
+  #menu(now) {
     const avatar = this.#view.avatar ?? 'bandit';
     const escorts = ['sheriff', 'outlaw', 'gambler'].filter(other => other !== avatar);
     const cowboys = [
@@ -176,7 +179,7 @@ export class GameRenderer {
     ];
     for (const cowboy of cowboys) {
       this.#shadow(cowboy.x, cowboy.feet, cowboy.scale);
-      this.#animation.draw(this.#context, { ...cowboy, elapsed: reduced ? 0 : now + cowboy.offset });
+      this.#animation.draw(this.#context, { ...cowboy, elapsed: now + cowboy.offset });
     }
   }
 
@@ -215,14 +218,14 @@ export class GameRenderer {
         if (player.alive && (player.id === targetId || player.id === move?.targetId)) this.#target(x);
         const target = locations.get(acting ? move.targetId : effect?.targetId);
         const flip = target ? x > target.x : x > WIDTH / 2;
-        let pose = this.#resultPose(effect, elapsed, now + x * 3, reduced);
+        let pose = this.#resultPose(effect, elapsed, now + x * 3);
         if (acting) {
           const timing = moveClips[move.kind];
-          if (reduced || moveElapsed < timing.duration || move.kind === 'cover') {
-            pose = { clip: move.kind, elapsed: reduced ? timing.still : moveElapsed };
+          if (moveElapsed < timing.duration || move.kind === 'cover') {
+            pose = { clip: move.kind, elapsed: moveElapsed };
           }
         } else if (!coverBroken && move?.reactWithCover && move.targetId === player.id) {
-          pose = { clip: 'cover', elapsed: reduced ? COVER_READY : moveElapsed };
+          pose = { clip: 'cover', elapsed: moveElapsed };
         } else if (!coverBroken && revealed.some(entry => (entry.id === player.id && entry.kind === 'cover')
           || (entry.targetId === player.id && entry.reactWithCover))) {
           pose = { clip: 'cover', elapsed: COVER_READY };
@@ -230,9 +233,9 @@ export class GameRenderer {
         const hitByMove = affectedId === player.id && move.damage > 0;
         const moveShake = reduced ? 0 : (HIT_SHAKE[Math.floor(effectElapsed / 44)] ?? 0);
         if (affectedId === player.id && move.breaksCover && effectElapsed < 380) {
-          pose = { clip: 'break', elapsed: reduced ? 285 : effectElapsed };
+          pose = { clip: 'break', elapsed: effectElapsed };
         } else if (hitByMove && effectElapsed < 230) {
-          pose = { clip: 'hit', elapsed: reduced ? 0 : effectElapsed };
+          pose = { clip: 'hit', elapsed: effectElapsed };
         }
         const offset = hitByMove ? moveShake : effect?.storm > 0 ? shakeOffset : 0;
         this.#animation.draw(ctx, { avatar: player.avatar, x: x + offset, flip, feet: FEET, ...pose });
@@ -241,7 +244,7 @@ export class GameRenderer {
         ctx.drawImage(this.#images.tombstone, x - 10, FEET - 20);
       }
     }
-    if (move?.kind === 'shoot' && !reduced) {
+    if (move?.kind === 'shoot') {
       this.#projectile(locations.get(move.id)?.x, locations.get(move.targetId)?.x, moveElapsed);
     }
     if (showingMoveEffect) {
@@ -261,14 +264,14 @@ export class GameRenderer {
     }
   }
 
-  #resultPose(result, elapsed, idleTime, reduced) {
-    if (!result) return { clip: 'idle', elapsed: reduced ? 0 : idleTime };
+  #resultPose(result, elapsed, idleTime) {
+    if (!result) return { clip: 'idle', elapsed: idleTime };
     if (result.eliminated && elapsed >= ELIMINATION) return { clip: 'elimination', elapsed: elapsed - ELIMINATION };
     if (result.storm > 0 && elapsed >= IMPACT && elapsed <= IMPACT + 270) return { clip: 'hit', elapsed: elapsed - IMPACT };
     if (result.kind === 'cover' && result.blocked < result.shield && elapsed < IMPACT + 550) {
       return { clip: 'cover', elapsed: COVER_READY };
     }
-    return { clip: 'idle', elapsed: reduced ? 0 : idleTime };
+    return { clip: 'idle', elapsed: idleTime };
   }
 
   #moveSound(move, elapsed) {
@@ -425,6 +428,6 @@ export class GameRenderer {
       }
     }
     this.#shadow(x, 144, 2.5);
-    this.#animation.draw(ctx, { avatar: winner.avatar, clip: 'victory', elapsed: reduced ? 0 : elapsed, x, feet: 144, scale: 2.5 });
+    this.#animation.draw(ctx, { avatar: winner.avatar, clip: 'victory', elapsed, x, feet: 144, scale: 2.5 });
   }
 }

@@ -328,6 +328,7 @@ function roomSettingsDraft() {
     answerSeconds: time.value ? time.valueAsNumber : MODE_DEFAULTS[mode].answerSeconds,
     roundLimit: rounds.value ? rounds.valueAsNumber : MODE_DEFAULTS[mode].roundLimit,
     maxPlayers: Number($('#room-max').value), visibility: $('#room-visibility').value,
+    damageMultiplier: Number($('#room-damage').value),
   } };
 }
 
@@ -349,8 +350,8 @@ function renderLobbySettings(host) {
     clearLobbyEditor();
     lobbyEditor = { key: editorKey, revision: 0, savedRevision: 0 };
   }
-  const { answerSeconds, roundLimit, maxPlayers, visibility } = settings;
-  const snapshotKey = [mode, answerSeconds, roundLimit, maxPlayers, visibility].join(':');
+  const { answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier } = settings;
+  const snapshotKey = [mode, answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier].join(':');
   if (lobbyEditor.revision === lobbyEditor.savedRevision && lobbyEditor.snapshotKey !== snapshotKey) {
     const defaults = MODE_DEFAULTS[mode];
     $(`#room-settings-editor input[name="gameMode"][value="${mode}"]`).checked = true;
@@ -358,6 +359,7 @@ function renderLobbySettings(host) {
     $('#room-rounds').value = roundLimit === defaults.roundLimit ? '' : roundLimit ?? '';
     $('#room-max').value = maxPlayers;
     $('#room-visibility').value = visibility;
+    $('#room-damage').value = String(damageMultiplier ?? 1);
     setText($('#room-settings-status'), 'Changes save automatically.');
   }
   lobbyEditor.snapshotKey = snapshotKey;
@@ -366,6 +368,7 @@ function renderLobbySettings(host) {
   const defaults = MODE_DEFAULTS[draft.mode];
   $('#room-time').placeholder = defaults.answerSeconds;
   $('#room-rounds').placeholder = defaults.roundLimit ?? 'No limit';
+  for (const field of document.querySelectorAll('[data-classic-only]')) field.hidden = draft.mode !== 'classic';
   setText($('#room-visibility-help'), VISIBILITY_HELP[draft.settings.visibility]);
   for (const option of $('#room-max').options) option.disabled = Number(option.value) < players.length;
   $('#room-settings-fields').disabled = !socket.connected || busy.has('resume') || busy.has('start');
@@ -705,12 +708,13 @@ function renderLobby() {
   const roster = [...state.players].sort(bySeat);
   const present = roster.filter((player) => player.connected || player.bot).length;
   setText($('#room-code'), state.code);
-  const { maxPlayers, visibility, answerSeconds, roundLimit } = state.settings;
+  const { maxPlayers, visibility, answerSeconds, roundLimit, damageMultiplier = 1 } = state.settings;
   setText($('#room-count'), `${roster.length}/${maxPlayers}`);
   $('#copy-code').disabled = visibility === 'locked';
   const mode = state.mode === 'blitz' ? 'Blitz' : 'Classic';
   const rounds = roundLimit ? `${roundLimit} ${roundLimit === 1 ? 'round' : 'rounds'}` : 'Last cowboy standing';
-  setText($('#lobby-rules'), `${mode} · ${rounds} · ${answerSeconds}s to answer · ${VISIBILITY_LABELS[visibility]}`);
+  const damage = state.mode !== 'blitz' && damageMultiplier !== 1 ? ` · ${damageMultiplier}× damage` : '';
+  setText($('#lobby-rules'), `${mode} · ${rounds} · ${answerSeconds}s to answer${damage} · ${VISIBILITY_LABELS[visibility]}`);
   const settingsError = renderLobbySettings(host);
   const rows = roster.map((player) => {
     const row = element('li', 'roster-row');
@@ -1027,7 +1031,7 @@ function applyMoveHealth(move) {
 
 function renderDecision(self) {
   const blind = typeof self.power !== 'number';
-  const damage = self.power * (state.event?.id === 'high-noon' ? 2 : 1);
+  const damage = Math.round(self.power * (state.event?.id === 'high-noon' ? 2 : 1) * (state.settings?.damageMultiplier ?? 1));
   const healing = Math.floor(self.power * .75);
   const protection = Math.floor(self.power * 1.5);
   const previews = {

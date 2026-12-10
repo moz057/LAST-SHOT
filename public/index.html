@@ -116,6 +116,8 @@
                 <input id="room-rounds" type="number" min="1" max="15" placeholder="No limit" inputmode="numeric">
                 <label for="room-time">Answer time (seconds)</label>
                 <input id="room-time" type="number" min="10" max="90" placeholder="20" inputmode="numeric">
+                <label for="room-damage" data-classic-only>Damage modifier</label>
+                <select id="room-damage" data-classic-only><option value="0.5">0.5× (longer duels)</option><option value="1" selected>1× (normal)</option><option value="1.5">1.5×</option><option value="2">2× (quick duels)</option></select>
                 <label for="room-max">Max players</label>
                 <select id="room-max"><option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option></select>
                 <label for="room-visibility">Who can join</label>
