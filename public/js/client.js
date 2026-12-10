@@ -440,6 +440,7 @@ function bindGameControls() {
     const sameQuestion = state?.phase === 'question' && state.code === code && state.round === round;
     const sameAnswer = answerInput.value.trim() === answer;
     if (reply.ok) {
+      if (reply.corrected) notify(`Autocorrected “${answer}” to ${reply.answer}.`);
       if (blitz && sameQuestion && sameAnswer) {
         answerInput.value = '';
         clearAnswerError();

@@ -160,10 +160,11 @@ export class Game {
     if (!this.#accepting('question', round)) throw new Error('This question is closed.');
     if (!player.isAlive()) throw new Error('Eliminated players are spectating.');
     if (this.#answers.has(player.id)) throw new Error('Your answer is already locked.');
-    const { submission } = this.#question.resolveSubmission(answer);
+    const { submission, corrected } = this.#question.resolveSubmission(answer);
     this.#answers.set(player.id, submission);
     if (this.#hasAll(this.#answers)) this.#finishAnswers();
     else this.#onChange();
+    return { answer: submission, corrected };
   }
 
   #finishAnswers() {

@@ -18,7 +18,7 @@ LAST SHOT keeps room membership, round progression, player state, scoring, and c
 
 ## Abstraction
 
-- `Question.match()` resolves raw text to a canonical answer and rarity. Callers use the same method for exact text, configured aliases, and automatically recognized plurals. [Question.js](../src/classes/Question.js)
+- `Question.match()` resolves raw text to a canonical answer and rarity. Callers use the same method for exact text, configured aliases, automatically recognized plurals, and autocorrected misspellings. The edit-distance search and the list of real words it must not change stay private to the class. [Question.js](../src/classes/Question.js)
 - `QuestionManager.next()` deals a question from a shuffled deck and reshuffles when the deck runs out. `ScoreCalculator.evaluate()` groups submissions by canonical answer and applies the selected scoring profile. [QuestionManager.js](../src/classes/QuestionManager.js) · [ScoreCalculator.js](../src/classes/ScoreCalculator.js)
 - `Game.startRound()`, `resolveRound()`, and `checkWinner()` give callers operations for starting a round, resolving locked decisions, and finding a winner or draw. The game owns phase transitions, deadlines, and fallback decisions. [Game.js](../src/classes/Game.js)
 - `RoundResolver.resolve()` coordinates healing, shield absorption, simultaneous damage, Final Standoff damage, and round cleanup. It returns a single set of per-player outcomes for the renderer. [RoundResolver.js](../src/classes/RoundResolver.js)

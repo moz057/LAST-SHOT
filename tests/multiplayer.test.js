@@ -220,6 +220,23 @@ test('disconnect transfers host, a token resumes the seat, and expiry determines
   assert.equal((await retry.send('room:resume', { code: seat.code, token: seat.token })).ok, false);
 });
 
+test('a close misspelling is autocorrected, acknowledged, and shown as the accepted answer', async context => {
+  const { connect } = await serve(context);
+  const [host, guest] = await Promise.all([connect(), connect()]);
+  const { code, playerId } = await host.send('room:create', profile('Rider 1'));
+  const joined = await guest.send('room:join', { code, ...profile('Rider 2') });
+  await host.send('lobby:ready', { ready: true });
+  assert.equal((await host.send('lobby:start')).ok, true);
+  await host.wait(atPhase('question', 1));
+  assert.deepEqual(await host.send('match:answer', { answer: 'Rambuton', round: 1 }),
+    { ok: true, answer: 'Rambutan', corrected: true });
+  assert.deepEqual(await guest.send('match:answer', { answer: 'Apples', round: 1 }),
+    { ok: true, answer: 'Apples', corrected: false });
+  const decision = await host.wait(atPhase('decision', 1));
+  assert.equal(decision.players.find(player => player.id === playerId).answer, 'Rambutan');
+  assert.equal(decision.players.find(player => player.id === joined.playerId).answer, 'Apples');
+});
+
 test('the answer board reveals rows by ascending power and labels a lower-scoring rare answer Rarest Solo', async context => {
   const { connect } = await serve(context, {
     times: { ...times, question: 450, reveal: 500 },
