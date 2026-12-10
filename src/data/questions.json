@@ -5052,6 +5052,7 @@
       {"answer": "Cheese sandwich", "rarity": 3, "aliases": []},
       {"answer": "Grilled cheese", "rarity": 4, "aliases": []},
       {"answer": "Peanut butter and jelly", "rarity": 5, "aliases": ["PB&J"]},
+      {"answer": "Peanut butter sandwich", "rarity": 6, "aliases": []},
       {"answer": "Tuna sandwich", "rarity": 6, "aliases": []},
       {"answer": "Chicken sandwich", "rarity": 2, "aliases": []},
       {"answer": "Egg sandwich", "rarity": 3, "aliases": []},

@@ -68,6 +68,8 @@ Answer matching uses lowercase text, removes accent marks, normalizes punctuatio
 
 When nothing matches, autocorrect accepts a close misspelling. It allows one typo in answers of 5 to 9 letters and two typos from 10 letters. A typo is an extra, missing, or wrong letter, or two letters swapped. The first letter must be right, and only one answer may be the closest. Shorter answers must be spelled exactly. Common English words and accepted answers to other prompts count as real words, not typos, so autocorrect only adjusts their spacing or a plural s. For example, `Writer` is never changed to Waiter. The common words come from the SCOWL lists in the `wordlist-english` package. The corrected answer is saved and revealed in its accepted spelling, and the player sees a short notice. For example, `Rambuton` is accepted as Rambutan. Autocorrect works the same way in Blitz.
 
+Players can also type a shorter form of an answer. The prompt's category word is implied, so for "Name a type of sandwich." `peanu butter` is accepted as Peanut butter sandwich and `ham` as Ham sandwich. A prompt word counts as the category word only when at least two answers use it, such as sandwich in Ham sandwich and Club sandwich. Each typed word may have the same small typos as above. The typed words may also be the first words of an answer's main name when they cover at least half of its letters, so `pimiento` is accepted as Pimiento cheese sandwich. A short form that fits more than one answer is rejected rather than guessed. A common English word or an answer to another prompt is only accepted when it matches an answer exactly once the category word is dropped, so `grilled` is not stretched into Grilled cheese.
+
 ### Special rounds
 
 A special event appears on rounds 3, 6, and 9. Final Standoff applies from round 10 onward. The question screen announces the event before players submit.
@@ -137,12 +139,12 @@ npm run assets
 npm test
 ```
 
-The tests use Node's built-in runner. The engine tests cover answer normalization, autocorrect, scoring, player health and cover, action validation, simultaneous damage, and phase and winner checks. The Socket.IO tests exercise room and match behavior through real connections.
+The tests use Node's built-in runner. The engine tests cover answer normalization, autocorrect, partial answers, scoring, player health and cover, action validation, simultaneous damage, and phase and winner checks. The Socket.IO tests exercise room and match behavior through real connections.
 
 ## Known limitations
 
 - Rooms and matches live in server memory and clear when the server stops. Room codes grant access to anyone holding them.
 - Players have a 30-second grace period to reconnect during a match. The server transfers host duties to a connected player when one is available and treats an expired disconnect as a forfeit. A new match or return to the lobby clears offline seats.
-- The answer bank is finite. The game can reject plausible answers outside its entries, aliases, plural handling, and autocorrect.
+- The answer bank is finite. The game can reject plausible answers outside its entries, aliases, plural handling, autocorrect, and partial answers.
 - Disabling special rounds also disables Final Standoff. Matches in this mode can continue for as long as two or more cowboys survive.
 - The default setup is for local-network play and uses a single server process. Clients outside the host's network need a reachable deployment.

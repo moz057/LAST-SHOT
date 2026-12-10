@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { PartialMatcher } from './partialMatch.js';
 
 export function normalizeAnswer(value) {
   if (typeof value !== 'string') return '';
@@ -74,6 +75,7 @@ export class Question {
   #choices = [];
   #spellings = [];
   #bankWords;
+  #partial;
 
   // bankWords holds every accepted spelling in the whole bank. A word from it, typed for another
   // prompt, is a real answer and not a typo, so it is treated like a common English word.
@@ -99,6 +101,9 @@ export class Question {
     if (!this.#choices.length) throw new Error(`Question ${id} has no answers`);
     this.#spellings = Array.from(this.#answers, ([form, choice]) => ({ form, letters: Array.from(form), choice }));
     this.#bankWords = bankWords;
+    this.#partial = new PartialMatcher(normalizeAnswer(prompt), answers.flatMap(({ answer, aliases = [] }) => (
+      [answer, ...aliases].map((form, index) => ({ text: normalizeAnswer(form), choice: this.#answers.get(normalizeAnswer(answer)), canonical: index === 0 }))
+    )));
     Object.freeze(this);
   }
 
@@ -107,7 +112,8 @@ export class Question {
     return this.resolve(value).choice;
   }
 
-  // Tries the exact text and aliases, then plural endings, then autocorrect.
+  // Tries the exact text and aliases, then plural endings, then autocorrect, then partial
+  // answers such as "peanu butter" for "Peanut butter sandwich" (see partialMatch.js).
   // corrected is true only when a misspelling was changed into an accepted answer.
   resolve(value) {
     const normalized = normalizeAnswer(value);
@@ -118,7 +124,8 @@ export class Question {
     if (matches.size) return { choice: matches.size === 1 ? matches.values().next().value : null, corrected: false };
     const typed = [normalized, ...singulars];
     const realWord = typed.some(form => COMMON_WORDS.has(form) || this.#bankWords.has(form));
-    const choice = this.#closestSpelling(typed, realWord);
+    const choice = this.#closestSpelling(typed, realWord)
+      ?? this.#partial.match(normalized, { known: realWord })?.choice ?? null;
     return { choice, corrected: Boolean(choice) };
   }
 
