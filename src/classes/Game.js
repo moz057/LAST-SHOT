@@ -30,6 +30,7 @@ function answerRating(entry, rarestSolo, highestPower) {
 export class Game {
   #players;
   #maxRounds;
+  #damageMultiplier;
   #questions;
   #resolver = new RoundResolver();
   #scorer = new ScoreCalculator();
@@ -60,8 +61,9 @@ export class Game {
   #botTimers = new Set();
 
   constructor(players, questions, { random = Math.random, times = {}, specialRounds = true,
-    onChange = () => {}, chooseEvent = eventForRound, maxRounds = null } = {}) {
+    onChange = () => {}, chooseEvent = eventForRound, maxRounds = null, damageMultiplier = 1 } = {}) {
     this.#players = [...players].sort((a, b) => a.seat - b.seat);
+    this.#damageMultiplier = damageMultiplier;
     this.#maxRounds = maxRounds;
     this.#questions = questions;
     this.#random = random;
@@ -270,7 +272,7 @@ export class Game {
         this.#decisions.set(player.id, this.#fallback(player));
       }
     }
-    this.#roundPlan = this.#resolver.plan(live, this.#decisions, this.#rules);
+    this.#roundPlan = this.#resolver.plan(live, this.#decisions, { ...this.#rules, damageMultiplier: this.#damageMultiplier });
     this.#revealInOrder('move-reveal', this.#roundPlan.moves, MOVE_REVEAL_BEATS, () => this.resolveRound());
   }
 

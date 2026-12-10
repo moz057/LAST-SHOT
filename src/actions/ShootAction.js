@@ -6,7 +6,8 @@ export class ShootAction extends Action {
   execute(actor, decision, rules) {
     return this.effect(actor, {
       targetId: decision.targetId,
-      shot: actor.getPower() * rules.shootMultiplier,
+      // The room's damage modifier can be fractional; shots stay whole HP.
+      shot: Math.round(actor.getPower() * rules.shootMultiplier * (rules.damageMultiplier ?? 1)),
     });
   }
 }

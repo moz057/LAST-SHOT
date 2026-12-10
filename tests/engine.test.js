@@ -214,6 +214,17 @@ test('simultaneously eliminated actors still fire, including during High Noon', 
   assert.equal(b.getStats().damage, 50);
 });
 
+test('the room damage modifier scales shots, stacks with High Noon, and rounds to whole HP', () => {
+  const shot = (power, rules) => resolver.plan([player('a', 0, power), player('b', 1, 0)], new Map([
+    ['a', { kind: 'shoot', targetId: 'b' }], ['b', { kind: 'drink' }],
+  ]), rules).reports.find(report => report.id === 'a').shot;
+  const highNoon = SPECIAL_EVENTS.find(event => event.id === 'high-noon');
+  assert.equal(shot(30, STANDARD_ROUND), 30);
+  assert.equal(shot(30, { ...STANDARD_ROUND, damageMultiplier: 2 }), 60);
+  assert.equal(shot(30, { ...highNoon, damageMultiplier: 1.5 }), 90);
+  assert.equal(shot(25, { ...STANDARD_ROUND, damageMultiplier: 0.5 }), 13);
+});
+
 test('cover reacts to the first shot, consumes its turn, and protects later shots only with cover left', () => {
   const a = player('a', 0, 30);
   const b = player('b', 1, 15);
