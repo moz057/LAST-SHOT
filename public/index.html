@@ -118,6 +118,13 @@
                 <input id="room-time" type="number" min="10" max="90" placeholder="20" inputmode="numeric">
                 <label for="room-damage" data-classic-only>Damage modifier</label>
                 <select id="room-damage" data-classic-only><option value="0.5">0.5× (longer duels)</option><option value="1" selected>1× (normal)</option><option value="1.5">1.5×</option><option value="2">2× (quick duels)</option></select>
+                <label for="room-zone" data-classic-only>Final zone damage</label>
+                <span class="zone-setting" data-classic-only>
+                  <input id="room-zone" type="checkbox" aria-describedby="room-zone-help">
+                  <input id="room-zone-damage" type="number" min="1" max="50" placeholder="10" inputmode="numeric" aria-label="Final zone damage in HP" disabled>
+                  <span>HP</span>
+                </span>
+                <p id="room-zone-help" data-classic-only>From round 10, every survivor loses this much HP after combat. Off by default.</p>
                 <label for="room-max">Max players</label>
                 <select id="room-max"><option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option></select>
                 <label for="room-visibility">Who can join</label>

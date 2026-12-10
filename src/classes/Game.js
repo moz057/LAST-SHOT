@@ -1,7 +1,7 @@
 import { RoundResolver } from './RoundResolver.js';
 import { ScoreCalculator } from './ScoreCalculator.js';
 import { ANSWER_REVEAL_BEATS, revealInOrder } from './revealInOrder.js';
-import { STANDARD_ROUND, eventForRound } from '../events/RoundEvent.js';
+import { DEFAULT_ZONE_DAMAGE, STANDARD_ROUND, eventForRound, finalStandoff } from '../events/RoundEvent.js';
 
 export { InvalidAnswerError } from './Question.js';
 
@@ -31,6 +31,7 @@ export class Game {
   #players;
   #maxRounds;
   #damageMultiplier;
+  #finalStandoff;
   #questions;
   #resolver = new RoundResolver();
   #scorer = new ScoreCalculator();
@@ -61,9 +62,11 @@ export class Game {
   #botTimers = new Set();
 
   constructor(players, questions, { random = Math.random, times = {}, specialRounds = true,
-    onChange = () => {}, chooseEvent = eventForRound, maxRounds = null, damageMultiplier = 1 } = {}) {
+    onChange = () => {}, chooseEvent = eventForRound, maxRounds = null, damageMultiplier = 1,
+    zoneDamage = DEFAULT_ZONE_DAMAGE } = {}) {
     this.#players = [...players].sort((a, b) => a.seat - b.seat);
     this.#damageMultiplier = damageMultiplier;
+    this.#finalStandoff = finalStandoff(zoneDamage);
     this.#maxRounds = maxRounds;
     this.#questions = questions;
     this.#random = random;
@@ -139,9 +142,10 @@ export class Game {
 
   #prepareQuestion() {
     this.#question = this.#questions.next();
-    this.#rules = this.#chooseEvent(this.#round, {
+    const event = this.#chooseEvent(this.#round, {
       enabled: this.#specialRounds, random: this.#random, previous: this.#lastSpecial,
     });
+    this.#rules = event.id === 'final-standoff' ? this.#finalStandoff : event;
     this.#lastSpecial = this.#rules.id ?? this.#lastSpecial;
     this.#setPhase('question-intro', () => {
       this.#setPhase('question-transfer', () => this.#openQuestion());
