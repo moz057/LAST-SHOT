@@ -253,7 +253,7 @@ export class Room {
 
   submitAnswer(player, answer, round) {
     if (!this.#game) throw new Error('The match has not started.');
-    this.#game.submitAnswer(player, answer, round);
+    return this.#game.submitAnswer(player, answer, round);
   }
 
   submitAction(player, decision, round) {

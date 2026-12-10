@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Action } from '../src/actions/Action.js';
 import { Game } from '../src/classes/Game.js';
 import { Player } from '../src/classes/Player.js';
-import { normalizeAnswer, Question } from '../src/classes/Question.js';
+import { InvalidAnswerError, normalizeAnswer, Question } from '../src/classes/Question.js';
 import { QuestionManager } from '../src/classes/QuestionManager.js';
 import { RoundResolver } from '../src/classes/RoundResolver.js';
 import { ScoreCalculator } from '../src/classes/ScoreCalculator.js';
@@ -40,6 +40,75 @@ test('normalizes spacing, accents, and punctuation, and resolves plural and expl
   assert.equal(question.match('Trumpit').answer, 'Trumpet');
   assert.equal(question.match('upright-bass').answer, 'Double bass');
   assert.equal(question.match('a thing with strings'), null);
+});
+
+test('autocorrects a close misspelling only when it is long enough and points to one answer', () => {
+  const question = new Question({
+    id: 'mixed', prompt: 'Name something.',
+    answers: ['Mango', 'Moose', 'Mouse', 'Pear', 'Austria', 'Philippines']
+      .map(answer => ({ answer, rarity: 10, aliases: [] })),
+  });
+  const corrected = text => {
+    const { choice, corrected: changed } = question.resolve(text);
+    return changed ? choice.answer : choice;
+  };
+  assert.equal(corrected('Mangoo'), 'Mango');
+  assert.equal(corrected('mnago'), 'Mango');
+  assert.equal(corrected('Mangoos'), 'Mango');
+  assert.equal(corrected('Phillipines'), 'Philippines');
+  assert.equal(corrected('Australia'), null, 'two typos are too many for a seven-letter answer');
+  assert.equal(corrected('Peer'), null, 'answers under five letters must be spelled correctly');
+  assert.equal(corrected('Goose'), null, 'a different first letter is a different word');
+  assert.equal(corrected('Mosse'), null, 'Moose and Mouse are equally close');
+  assert.deepEqual(question.resolve('Mango'), { choice: question.match('Mango'), corrected: false });
+
+  const typo = question.resolveSubmission('  mangoo ');
+  assert.deepEqual([typo.submission, typo.choice.answer, typo.corrected], ['Mango', 'Mango', true]);
+  const plural = question.resolveSubmission('Mangoes');
+  assert.deepEqual([plural.submission, plural.choice.answer, plural.corrected], ['Mangoes', 'Mango', false]);
+  assert.throws(() => question.resolveSubmission('Goose'), InvalidAnswerError);
+
+  assert.equal(fruit.resolve('Rambuton').choice.answer, 'Rambutan');
+  assert.equal(fruit.resolve('Durain').choice.answer, 'Durian');
+  const europe = new Question(database.find(entry => entry.id === 'europe'));
+  assert.equal(europe.match('Australia'), null);
+  assert.equal(europe.resolve('Portugual').choice.answer, 'Portugal');
+});
+
+test('autocorrect does not turn a real word into a different answer', () => {
+  const question = new Question({
+    id: 'mixed', prompt: 'Name something.',
+    answers: ['Mango', 'Hiking boots'].map(answer => ({ answer, rarity: 10, aliases: [] })),
+  }, { bankWords: new Set(['mangu', 'hiking boot']) });
+  assert.equal(question.match('Mange'), null, 'mange is a common English word');
+  assert.equal(question.match('Mangu'), null, 'mangu is an answer to another prompt');
+  assert.equal(question.resolve('Hiking boot').choice.answer, 'Hiking boots', 'a missing plural s is still fixed');
+
+  const manager = new QuestionManager(database, () => 0.5);
+  const bank = new Map(database.map(() => manager.next()).map(entry => [entry.id, entry]));
+  assert.notEqual(bank.get('occupations').match('Writer')?.answer, 'Waiter');
+  assert.notEqual(bank.get('beach-items').match('Shades')?.answer, 'Sand shovel');
+  assert.notEqual(bank.get('trees').match('Banana')?.answer, 'Banaba');
+  assert.notEqual(bank.get('africa').match('Suman')?.answer, 'Sudan', 'suman is a Filipino merienda answer');
+  assert.equal(bank.get('camping-gear').resolve('Hiking boot').choice.answer, 'Hiking boots');
+  assert.equal(bank.get('africa').resolve('Cameron').choice.answer, 'Cameroon');
+});
+
+test('a Classic round stores and reveals the corrected spelling', async context => {
+  const a = player('a', 0, 0);
+  const b = player('b', 1, 0);
+  const game = new Game([a, b], new QuestionManager([fruit]), {
+    times: { countdown: 5, 'question-intro': 5, 'question-transfer': 5, reveal: 5, 'move-intro': 5 },
+    specialRounds: false,
+  });
+  context.after(() => game.dispose());
+  game.startRound();
+  await waitForPhase(game, 'question');
+  assert.deepEqual(game.submitAnswer(a, 'Mangosten', 1), { answer: 'Mangosteen', corrected: true });
+  assert.deepEqual(game.submitAnswer(b, 'mangosteens', 1), { answer: 'mangosteens', corrected: false });
+  await waitForPhase(game, 'decision');
+  const shown = game.snapshot().players.map(cowboy => [cowboy.answer, cowboy.power]);
+  assert.deepEqual(shown, [['Mangosteen', 15], ['mangosteens', 15]]);
 });
 
 test('the real question bank has at least 30 prompts and each authored answer and alias resolves', () => {

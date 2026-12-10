@@ -104,9 +104,10 @@ export class BlitzGame {
   submitAnswer(player, answer, round) {
     if (!this.#accepting(round)) throw new Error('This question is closed.');
     if (!player.isAlive()) throw new Error('Eliminated players are spectating.');
-    const { choice } = this.#question.resolveSubmission(answer);
+    const { choice, corrected } = this.#question.resolveSubmission(answer);
     this.#saveAnswer(player, choice);
     this.#onChange(player.id);
+    return { answer: choice.answer, corrected };
   }
 
   #saveAnswer(player, choice) {

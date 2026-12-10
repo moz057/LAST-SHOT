@@ -1,4 +1,10 @@
-import { Question } from './Question.js';
+import { normalizeAnswer, Question } from './Question.js';
+
+// Every accepted spelling in the bank, so autocorrect can tell a real answer from a typo.
+function bankWords(data) {
+  return new Set(data.flatMap(question => question instanceof Question ? []
+    : question.answers.flatMap(({ answer, aliases = [] }) => [answer, ...aliases].map(normalizeAnswer))));
+}
 
 export class QuestionManager {
   #questions;
@@ -7,7 +13,9 @@ export class QuestionManager {
   #previous;
 
   constructor(data, random = Math.random) {
-    this.#questions = data.map(question => question instanceof Question ? question : new Question(question));
+    const words = bankWords(data);
+    this.#questions = data.map(question => question instanceof Question ? question
+      : new Question(question, { bankWords: words }));
     if (!this.#questions.length) throw new Error('At least one question is required.');
     if (new Set(this.#questions.map(question => question.id)).size !== this.#questions.length) {
       throw new Error('Question IDs must be unique.');
