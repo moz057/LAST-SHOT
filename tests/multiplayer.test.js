@@ -591,7 +591,7 @@ test('hosts can list a public room, limit seats, and set a timed Classic round l
   assert.equal((await host.send('room:create', { ...profile('Ada'), settings: { answerSeconds: 3 } })).ok, false);
   assert.equal((await outsider.send('room:create', profile('Cleo'))).ok, true);
   assert.deepEqual((await guest.send('lobbies:list')).lobbies, []);
-  const settings = { visibility: 'public', maxPlayers: 2, answerSeconds: 10, roundLimit: 1, damageMultiplier: 2 };
+  const settings = { visibility: 'public', maxPlayers: 2, answerSeconds: 10, roundLimit: 1, damageMultiplier: 2, zoneDamage: 0 };
   const { code, playerId } = await host.send('room:create', { ...profile('Ada'), settings });
   assert.deepEqual((await host.wait(atPhase('lobby'))).settings, settings);
   assert.deepEqual((await guest.send('lobbies:list')).lobbies, [{ code, host: 'Ada', mode: 'classic', players: 1, maxPlayers: 2 }]);
@@ -624,11 +624,13 @@ test('only the lobby host can change the mode and rules after creating a room', 
   await third.send('room:join', { ...profile('Cleo'), code });
   const original = await host.wait(state => state.phase === 'lobby' && state.players.length === 3);
   assert.equal(original.mode, 'classic');
-  assert.deepEqual(original.settings, { answerSeconds: 20, roundLimit: null, maxPlayers: 6, visibility: 'private', damageMultiplier: 1 });
+  assert.deepEqual(original.settings, { answerSeconds: 20, roundLimit: null, maxPlayers: 6, visibility: 'private', damageMultiplier: 1, zoneDamage: 0 });
   assert.match((await guest.send('lobby:settings', { mode: 'blitz' })).error, /Only the host/);
   assert.match((await host.send('lobby:settings', { mode: 'blitz', settings: { maxPlayers: 2 } })).error, /occupied seats/);
   assert.match((await host.send('lobby:settings', { mode: 'blitz', settings: { answerSeconds: 91 } })).error, /10 to 90/);
   assert.match((await host.send('lobby:settings', { settings: { damageMultiplier: 3 } })).error, /damage modifier/);
+  assert.match((await host.send('lobby:settings', { settings: { zoneDamage: 51 } })).error, /zone damage/);
+  assert.match((await host.send('lobby:settings', { settings: { zoneDamage: 2.5 } })).error, /zone damage/);
   assert.equal(host.current().mode, 'classic');
 
   assert.equal((await host.send('lobby:settings', { mode: 'blitz' })).ok, true);
@@ -640,7 +642,7 @@ test('only the lobby host can change the mode and rules after creating a room', 
   assert.equal(classic.settings.answerSeconds, 20);
   assert.equal(classic.settings.roundLimit, null);
 
-  const settings = { answerSeconds: 17, roundLimit: 2, maxPlayers: 4, visibility: 'locked', damageMultiplier: 1.5 };
+  const settings = { answerSeconds: 17, roundLimit: 2, maxPlayers: 4, visibility: 'locked', damageMultiplier: 1.5, zoneDamage: 25 };
   assert.equal((await host.send('lobby:settings', { mode: 'blitz', settings })).ok, true);
   const locked = await third.wait(state => state.settings.visibility === 'locked');
   assert.deepEqual(locked.settings, settings);
@@ -663,7 +665,7 @@ test('only the lobby host can change the mode and rules after creating a room', 
 test('players can change their own lobby profile', async context => {
   const { connect } = await serve(context);
   const [host, guest] = await Promise.all([connect(), connect()]);
-  const settings = { visibility: 'public', answerSeconds: 15, roundLimit: 2, maxPlayers: 3, damageMultiplier: 1 };
+  const settings = { visibility: 'public', answerSeconds: 15, roundLimit: 2, maxPlayers: 3, damageMultiplier: 1, zoneDamage: 0 };
   const { code, playerId: hostId } = await host.send('room:create', {
     ...profile('Ada'),
     mode: 'blitz',

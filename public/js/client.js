@@ -31,6 +31,7 @@ const ANSWER_RATINGS = {
 const PROFILE_KEY = 'last-shot.profile';
 const SESSION_KEY = 'last-shot.room';
 const ROOM_CODE = /^[A-Z2-9]{6}$/;
+const DEFAULT_ZONE_DAMAGE = 10;
 const MODE_DEFAULTS = {
   classic: { answerSeconds: 20, roundLimit: null },
   blitz: { answerSeconds: 35, roundLimit: 5 },
@@ -316,6 +317,7 @@ async function startLobbyMatch() {
 function lobbySettingsError() {
   if (!$('#room-time').validity.valid) return 'Choose an answer time from 10 to 90 seconds.';
   if (!$('#room-rounds').validity.valid) return 'Choose 1 to 15 rounds.';
+  if (!$('#room-zone-damage').validity.valid) return 'Choose final zone damage from 1 to 50 HP.';
   if (Number($('#room-max').value) < state.players.length) return 'Allow at least as many players as there are occupied seats.';
   return '';
 }
@@ -329,6 +331,7 @@ function roomSettingsDraft() {
     roundLimit: rounds.value ? rounds.valueAsNumber : MODE_DEFAULTS[mode].roundLimit,
     maxPlayers: Number($('#room-max').value), visibility: $('#room-visibility').value,
     damageMultiplier: Number($('#room-damage').value),
+    zoneDamage: $('#room-zone').checked ? ($('#room-zone-damage').value ? $('#room-zone-damage').valueAsNumber : DEFAULT_ZONE_DAMAGE) : 0,
   } };
 }
 
@@ -350,8 +353,8 @@ function renderLobbySettings(host) {
     clearLobbyEditor();
     lobbyEditor = { key: editorKey, revision: 0, savedRevision: 0 };
   }
-  const { answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier } = settings;
-  const snapshotKey = [mode, answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier].join(':');
+  const { answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier, zoneDamage = 0 } = settings;
+  const snapshotKey = [mode, answerSeconds, roundLimit, maxPlayers, visibility, damageMultiplier, zoneDamage].join(':');
   if (lobbyEditor.revision === lobbyEditor.savedRevision && lobbyEditor.snapshotKey !== snapshotKey) {
     const defaults = MODE_DEFAULTS[mode];
     $(`#room-settings-editor input[name="gameMode"][value="${mode}"]`).checked = true;
@@ -360,6 +363,8 @@ function renderLobbySettings(host) {
     $('#room-max').value = maxPlayers;
     $('#room-visibility').value = visibility;
     $('#room-damage').value = String(damageMultiplier ?? 1);
+    $('#room-zone').checked = zoneDamage > 0;
+    $('#room-zone-damage').value = zoneDamage > 0 && zoneDamage !== DEFAULT_ZONE_DAMAGE ? zoneDamage : '';
     setText($('#room-settings-status'), 'Changes save automatically.');
   }
   lobbyEditor.snapshotKey = snapshotKey;
@@ -369,6 +374,7 @@ function renderLobbySettings(host) {
   $('#room-time').placeholder = defaults.answerSeconds;
   $('#room-rounds').placeholder = defaults.roundLimit ?? 'No limit';
   for (const field of document.querySelectorAll('[data-classic-only]')) field.hidden = draft.mode !== 'classic';
+  $('#room-zone-damage').disabled = !$('#room-zone').checked;
   setText($('#room-visibility-help'), VISIBILITY_HELP[draft.settings.visibility]);
   for (const option of $('#room-max').options) option.disabled = Number(option.value) < players.length;
   $('#room-settings-fields').disabled = !socket.connected || busy.has('resume') || busy.has('start');
@@ -708,12 +714,14 @@ function renderLobby() {
   const roster = [...state.players].sort(bySeat);
   const present = roster.filter((player) => player.connected || player.bot).length;
   setText($('#room-code'), state.code);
-  const { maxPlayers, visibility, answerSeconds, roundLimit, damageMultiplier = 1 } = state.settings;
+  const { maxPlayers, visibility, answerSeconds, roundLimit, damageMultiplier = 1, zoneDamage = 0 } = state.settings;
   setText($('#room-count'), `${roster.length}/${maxPlayers}`);
   $('#copy-code').disabled = visibility === 'locked';
   const mode = state.mode === 'blitz' ? 'Blitz' : 'Classic';
   const rounds = roundLimit ? `${roundLimit} ${roundLimit === 1 ? 'round' : 'rounds'}` : 'Last cowboy standing';
-  const damage = state.mode !== 'blitz' && damageMultiplier !== 1 ? ` · ${damageMultiplier}× damage` : '';
+  const classic = state.mode !== 'blitz';
+  const damage = (classic && damageMultiplier !== 1 ? ` · ${damageMultiplier}× damage` : '')
+    + (classic && zoneDamage ? ` · ${zoneDamage} HP zone` : '');
   setText($('#lobby-rules'), `${mode} · ${rounds} · ${answerSeconds}s to answer${damage} · ${VISIBILITY_LABELS[visibility]}`);
   const settingsError = renderLobbySettings(host);
   const rows = roster.map((player) => {

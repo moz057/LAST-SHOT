@@ -32,10 +32,19 @@ export const SPECIAL_EVENTS = Object.freeze([
   new RoundEvent({ id: 'no-mans-land', name: 'No Man’s Land', disabled: ['cover'],
     description: 'Taking cover is disabled. If time runs out, you drink instead.' }),
 ]);
-export const FINAL_STANDOFF = new RoundEvent({
-  id: 'final-standoff', name: 'Final Standoff', disabled: ['drink'], stormDamage: 10,
-  description: 'Drinking is disabled. After combat, every survivor loses 10 HP.',
-});
+export const DEFAULT_ZONE_DAMAGE = 10;
+
+// The closing zone's damage is a room setting; 0 keeps the round but turns the zone off.
+export function finalStandoff(stormDamage = DEFAULT_ZONE_DAMAGE) {
+  return new RoundEvent({
+    id: 'final-standoff', name: 'Final Standoff', disabled: ['drink'], stormDamage,
+    description: stormDamage
+      ? `Drinking is disabled. After combat, every survivor loses ${stormDamage} HP.`
+      : 'Drinking is disabled. No one can patch up now.',
+  });
+}
+
+export const FINAL_STANDOFF = finalStandoff();
 
 export function eventForRound(round, { enabled, random, previous }) {
   if (!enabled) return STANDARD_ROUND;

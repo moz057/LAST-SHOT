@@ -9,7 +9,7 @@ import { InvalidAnswerError, normalizeAnswer, Question } from '../src/classes/Qu
 import { QuestionManager } from '../src/classes/QuestionManager.js';
 import { RoundResolver } from '../src/classes/RoundResolver.js';
 import { ScoreCalculator } from '../src/classes/ScoreCalculator.js';
-import { FINAL_STANDOFF, SPECIAL_EVENTS, STANDARD_ROUND, eventForRound } from '../src/events/RoundEvent.js';
+import { FINAL_STANDOFF, SPECIAL_EVENTS, STANDARD_ROUND, eventForRound, finalStandoff } from '../src/events/RoundEvent.js';
 
 const database = JSON.parse(readFileSync(new URL('../src/data/questions.json', import.meta.url)));
 const fruit = new Question(database.find(question => question.id === 'fruit'));
@@ -260,6 +260,21 @@ test('Final Standoff begins on round 10 and its damage bypasses cover', () => {
   assert.equal(report.eliminated, true);
 });
 
+test('final zone damage follows the room setting and can be turned off', () => {
+  const off = finalStandoff(0);
+  assert.ok(!off.availableActions.includes('drink'));
+  assert.doesNotMatch(off.description, /loses/);
+  const a = player('a', 0, 0, 95);
+  assert.equal(resolver.resolve([a], new Map([['a', { kind: 'cover' }]]), off)[0].storm, 0);
+  assert.equal(a.getHealth(), 5);
+
+  const heavy = finalStandoff(25);
+  assert.match(heavy.description, /loses 25 HP/);
+  const b = player('b', 0, 0, 50);
+  assert.equal(resolver.resolve([b], new Map([['b', { kind: 'cover' }]]), heavy)[0].storm, 25);
+  assert.equal(b.getHealth(), 25);
+});
+
 test('a completed combat result keeps its winner if they leave during the recap', async context => {
   const a = player('a', 0, 0);
   const b = player('b', 1, 0);
@@ -285,4 +300,22 @@ test('a completed combat result keeps its winner if they leave during the recap'
   game.withdraw(a);
   await waitForPhase(game, 'ended');
   assert.equal(game.snapshot().winnerId, a.id);
+});
+
+test('a Classic game applies the room zone damage when the Final Standoff arrives', async context => {
+  for (const zoneDamage of [0, 30]) {
+    const a = player('a', 0, 0);
+    const b = player('b', 1, 0);
+    const game = new Game([a, b], new QuestionManager([fruit]), {
+      times: { countdown: 5, 'question-intro': 5, 'question-transfer': 5 },
+      chooseEvent: () => FINAL_STANDOFF, zoneDamage,
+    });
+    context.after(() => game.dispose());
+    game.startRound();
+    await waitForPhase(game, 'question');
+    const { event } = game.snapshot();
+    assert.equal(event.id, 'final-standoff');
+    if (zoneDamage) assert.match(event.description, /loses 30 HP/);
+    else assert.doesNotMatch(event.description, /loses/);
+  }
 });

@@ -25,7 +25,7 @@ function roomSettings(mode, settings = {}) {
   if (mode !== 'classic' && mode !== 'blitz') throw new Error('Choose Classic or Blitz.');
   validateSettingsObject(settings);
   const { answerSeconds, maxPlayers = 6, roundLimit = defaultRoundLimit(mode),
-    visibility = 'private', damageMultiplier = 1 } = settings;
+    visibility = 'private', damageMultiplier = 1, zoneDamage = 0 } = settings;
   if (answerSeconds !== undefined && (!Number.isInteger(answerSeconds) || answerSeconds < 10 || answerSeconds > 90)) {
     throw new Error('Choose an answer time from 10 to 90 seconds.');
   }
@@ -36,7 +36,10 @@ function roomSettings(mode, settings = {}) {
   }
   if (!['private', 'public', 'locked'].includes(visibility)) throw new Error('Choose Code Only, Public, or Locked.');
   if (!DAMAGE_MULTIPLIERS.includes(damageMultiplier)) throw new Error('Choose a damage modifier of 0.5×, 1×, 1.5× or 2×.');
-  return Object.freeze({ answerSeconds, maxPlayers, roundLimit, visibility, damageMultiplier });
+  if (!Number.isInteger(zoneDamage) || zoneDamage < 0 || zoneDamage > 50) {
+    throw new Error('Choose final zone damage from 1 to 50 HP, or turn it off.');
+  }
+  return Object.freeze({ answerSeconds, maxPlayers, roundLimit, visibility, damageMultiplier, zoneDamage });
 }
 
 export class Room {
@@ -237,10 +240,10 @@ export class Room {
     this.#game?.dispose();
     this.#rematchVotes.clear();
     const Match = this.#mode === 'blitz' ? BlitzGame : Game;
-    const { answerSeconds, roundLimit, damageMultiplier } = this.#settings;
+    const { answerSeconds, roundLimit, damageMultiplier, zoneDamage } = this.#settings;
     this.#game = new Match(this.#available(), new QuestionManager(this.#questions, this.#gameOptions.random), {
       ...this.#gameOptions, maxRounds: roundLimit,
-      ...(this.#mode === 'classic' && { damageMultiplier }),
+      ...(this.#mode === 'classic' && { damageMultiplier, zoneDamage }),
       times: { ...this.#gameOptions.times, ...(answerSeconds !== undefined && { question: answerSeconds * 1000 }) },
       onChange: playerId => this.#notify(playerId),
     });
