@@ -94,7 +94,7 @@ After each round, the arena reveals the three highest-scoring answers, counting 
 - `src/classes/` contains player state, room management, round transitions, scoring, and simultaneous resolution.
 - `src/actions/` contains the abstract-style `Action` class and its three implementations.
 - `src/events/` defines standard and special round rules.
-- `src/data/questions.json` contains 69 prompts and 2,645 canonical answers shared by Classic and Blitz.
+- `src/data/questions.json` contains 69 prompts and 4,736 canonical answers shared by Classic and Blitz.
 - `public/` contains the HTML, CSS, Vanilla JavaScript, Canvas renderer, generated pixel art, and Web Audio synthesizer.
 - `public/assets/fonts/` contains the supplied VCR OSD Mono typeface.
 - `scripts/generate-assets.js` generates the original PNGs and animation metadata.
